@@ -1,0 +1,255 @@
+name: Build unsigned IPA (流光瀏覽器 / iOS 26)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build FancyBrowser (arm64, iOS 26)
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: v1.0.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select latest Xcode 26 and verify SDK >= 26
+        run: |
+          set -euo pipefail
+          LATEST_XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$LATEST_XCODE" ]; then
+            echo "Selecting $LATEST_XCODE"
+            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          else
+            echo "::warning::No /Applications/Xcode_26*.app found; using default Xcode"
+          fi
+          xcodebuild -version
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          echo "iPhoneOS SDK version: $SDK_VERSION"
+          echo "iPhoneOS SDK path:    $SDK_PATH"
+          SDK_MAJOR="${SDK_VERSION%%.*}"
+          if [ "$SDK_MAJOR" -lt 26 ]; then
+            echo "::error::iPhoneOS SDK $SDK_VERSION is too old; this Liquid Glass project requires SDK 26+ (Xcode 26 / macos-26 runner)."
+            exit 1
+          fi
+          echo "SDK_PATH=$SDK_PATH" >> "$GITHUB_ENV"
+
+      - name: Generate app icons
+        run: |
+          set -euo pipefail
+          mkdir -p build/icons
+          python3 tools/make_icon.py build/icons/AppIcon1024x1024@1x.png
+          for spec in \
+            "180:AppIcon60x60@3x.png" \
+            "167:AppIcon83.5x83.5@2x.png" \
+            "152:AppIcon76x76@2x.png" \
+            "120:AppIcon60x60@2x.png" \
+            "87:AppIcon29x29@3x.png" \
+            "80:AppIcon40x40@2x.png" \
+            "76:AppIcon76x76@1x.png" \
+            "60:AppIcon20x20@3x.png" \
+            "58:AppIcon29x29@2x.png" \
+            "40:AppIcon20x20@2x.png" \
+            "29:AppIcon29x29@1x.png" \
+            "20:AppIcon20x20@1x.png"; do
+            size="${spec%%:*}"; name="${spec##*:}"
+            sips -z "$size" "$size" build/icons/AppIcon1024x1024@1x.png \
+              --out "build/icons/$name" >/dev/null
+            echo "icon $name (${size}x${size})"
+          done
+          ls -lh build/icons
+
+      - name: Build device app bundle (arm64-apple-ios26.0)
+        run: |
+          set -euo pipefail
+          APP_DIR="build/Payload/FancyBrowser.app"
+          mkdir -p "$APP_DIR"
+          # -parse-as-library: required for @main in a multi-file swiftc build.
+          xcrun -sdk iphoneos swiftc -O -swift-version 5 \
+            -parse-as-library \
+            -target arm64-apple-ios26.0 \
+            -sdk "$SDK_PATH" \
+            App/*.swift \
+            -framework SwiftUI \
+            -framework UIKit \
+            -framework WebKit \
+            -o "$APP_DIR/FancyBrowser"
+          chmod +x "$APP_DIR/FancyBrowser"
+          cp App/Info.plist "$APP_DIR/Info.plist"
+          xcrun ibtool --compile "$APP_DIR/LaunchScreen.storyboardc" App/LaunchScreen.storyboard
+          cp build/icons/*.png "$APP_DIR/"
+          ls -lh "$APP_DIR"
+
+      - name: Verify app bundle
+        run: |
+          set -euo pipefail
+          APP_DIR="build/Payload/FancyBrowser.app"
+          plutil -lint "$APP_DIR/Info.plist"
+          file "$APP_DIR/FancyBrowser"
+          test -x "$APP_DIR/FancyBrowser"
+          test -d "$APP_DIR/LaunchScreen.storyboardc"
+          echo "bundle id: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_DIR/Info.plist")"
+          echo "version:   $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_DIR/Info.plist")"
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          (cd build && zip -r -y FancyBrowser-unsigned.ipa Payload >/dev/null)
+          ls -lh build/FancyBrowser-unsigned.ipa
+          unzip -l build/FancyBrowser-unsigned.ipa
+          LISTING="$(unzip -l build/FancyBrowser-unsigned.ipa)"
+          echo "$LISTING" | grep -q "Payload/FancyBrowser.app/FancyBrowser"
+          echo "$LISTING" | grep -q "Payload/FancyBrowser.app/Info.plist"
+          echo "$LISTING" | grep -q "LaunchScreen.storyboardc"
+          echo "IPA contents verified."
+
+      # Actions artifact storage quota is exhausted for the month, so the IPA
+      # goes to a GitHub Release instead of upload-artifact.
+      - name: Publish IPA to GitHub Release
+        run: |
+          set -euo pipefail
+          NOTES="流光瀏覽器 1.0.0 — 原生 iOS 26 Liquid Glass 瀏覽器，重點是形變過渡動畫。
+
+          ⚠️ 這是 unsigned IPA，不能直接安裝。請用 AltStore / SideStore 等側載工具簽名後安裝（需要 iOS 26 以上）。
+
+          Build: ${{ github.sha }} (run #${{ github.run_number }})"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa --clobber
+            gh release edit "$RELEASE_TAG" --notes "$NOTES"
+          else
+            gh release create "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa \
+              --title "流光瀏覽器 1.0.0" --notes "$NOTES"
+          fi
+          gh release view "$RELEASE_TAG" --json url,assets \
+            --jq '.url, (.assets[] | "\(.name) \(.size) bytes \(.url)")'
+
+      # ------------------------------------------------------------------
+      # Non-blocking: simulator build + screenshots of four UI states
+      # (-start / -tabs / -search / -menu), uploaded to the same Release.
+      # Failures here must never block the device IPA above.
+      # ------------------------------------------------------------------
+      - name: Simulator build, launch and screenshots (non-blocking)
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          SIM_APP="build/sim/FancyBrowser.app"
+          mkdir -p "$SIM_APP"
+          SIM_SDK_PATH="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          echo "Simulator SDK: $(xcrun --sdk iphonesimulator --show-sdk-version) ($SIM_SDK_PATH)"
+
+          echo "== Compiling simulator binary =="
+          xcrun -sdk iphonesimulator swiftc -O -swift-version 5 \
+            -parse-as-library \
+            -target arm64-apple-ios26.0-simulator \
+            -sdk "$SIM_SDK_PATH" \
+            App/*.swift \
+            -framework SwiftUI -framework UIKit -framework WebKit \
+            -o "$SIM_APP/FancyBrowser" \
+            || { echo "::warning::simulator swiftc failed (see log above)"; exit 1; }
+          chmod +x "$SIM_APP/FancyBrowser"
+          cp App/Info.plist "$SIM_APP/Info.plist"
+          xcrun ibtool --compile "$SIM_APP/LaunchScreen.storyboardc" App/LaunchScreen.storyboard \
+            || echo "::warning::simulator ibtool failed"
+          cp build/icons/*.png "$SIM_APP/"
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SIM_APP/Info.plist")"
+          echo "Bundle ID: $BUNDLE_ID"
+
+          echo "== Picking / creating an iOS 26 iPhone simulator =="
+          UDID="$(python3 - <<'PY'
+          import json, subprocess, sys
+
+          def simctl_json(*args):
+              out = subprocess.check_output(["xcrun", "simctl", "list", *args, "-j"])
+              return json.loads(out)
+
+          devices = simctl_json("devices", "available")["devices"]
+          best = None
+          for runtime, devs in devices.items():
+              if "iOS-26" not in runtime and "iOS 26" not in runtime:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      best = d["udid"]
+          if best:
+              print(best)
+              sys.exit(0)
+
+          runtimes = [r for r in simctl_json("runtimes", "available")["runtimes"]
+                      if r.get("isAvailable") and r["version"].startswith("26")]
+          types = [t for t in simctl_json("devicetypes")["devicetypes"]
+                   if "iPhone" in t["name"]]
+          if not runtimes or not types:
+              sys.exit("no iOS 26 simulator runtime / iPhone device type available")
+          udid = subprocess.check_output(
+              ["xcrun", "simctl", "create", "FancyBrowser-iPhone",
+               types[-1]["identifier"], runtimes[-1]["identifier"]]).decode().strip()
+          print(udid)
+          PY
+          )" || { echo "::warning::could not find/create iOS 26 simulator"; xcrun simctl list devices available; exit 1; }
+          echo "Simulator UDID: $UDID"
+
+          # Show the software keyboard in the -search screenshot.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false || true
+
+          xcrun simctl boot "$UDID" 2>/dev/null || echo "(already booted or boot raced)"
+          xcrun simctl bootstatus "$UDID" -b || echo "::warning::bootstatus did not report booted"
+          xcrun simctl install "$UDID" "$SIM_APP" \
+            || { echo "::warning::simctl install failed"; exit 1; }
+
+          STATUS=0
+          shoot() {
+            # $1 = output png, $2 = sleep seconds, rest = launch arguments
+            local out="$1"; local wait="$2"; shift 2
+            echo "== Launching $BUNDLE_ID $* =="
+            xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+            if ! xcrun simctl launch "$UDID" "$BUNDLE_ID" "$@"; then
+              echo "::warning::simctl launch failed for $out"
+              STATUS=1
+              return
+            fi
+            sleep "$wait"
+            if xcrun simctl spawn "$UDID" launchctl list 2>/dev/null | grep -qi fancybrowser; then
+              echo "app process is running"
+            else
+              echo "::warning::app process not found after launch (may have crashed; recent log below)"
+              xcrun simctl spawn "$UDID" log show --last 2m \
+                --predicate 'process == "FancyBrowser"' 2>/dev/null | tail -n 60 || true
+              STATUS=1
+            fi
+            xcrun simctl io "$UDID" screenshot "$out" \
+              && echo "saved $out" \
+              || { echo "::warning::screenshot failed for $out"; STATUS=1; }
+          }
+
+          shoot screenshot-start.png 6 -start
+          shoot screenshot-tabs.png 10 -tabs
+          shoot screenshot-search.png 8 -search
+          shoot screenshot-menu.png 8 -menu
+          ls -lh screenshot-*.png 2>/dev/null || echo "::warning::no screenshots produced"
+          exit "$STATUS"
+
+      - name: Upload screenshots to Release (non-blocking)
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          shopt -s nullglob
+          SHOTS=(screenshot-*.png)
+          if [ "${#SHOTS[@]}" -eq 0 ]; then
+            echo "::warning::no screenshots to upload"
+            exit 0
+          fi
+          gh release upload "$RELEASE_TAG" "${SHOTS[@]}" --clobber
+          echo "uploaded: ${SHOTS[*]}"
