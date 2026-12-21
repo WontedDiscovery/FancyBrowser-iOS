@@ -1,0 +1,226 @@
+import SwiftUI
+
+/// 分頁卡片在根座標系的位置，供飛入/飛出動畫使用。
+struct CardFrameKey: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+/// 分頁總覽：網格卡片 stagger 彈入、滑動關閉（旋轉飛出）、長按選單。
+struct TabOverviewView: View {
+    @ObservedObject var store: BrowserStore
+    /// 飛行動畫進行中要隱藏的卡片（目前分頁）
+    let flyingTabID: UUID?
+    var onSelect: (BrowserTab) -> Void
+
+    @State private var appeared = false
+
+    var body: some View {
+        ZStack {
+            // 背景：依私密模式 morph 色調
+            (store.isPrivateMode
+                ? Color(red: 0.05, green: 0.04, blue: 0.13)
+                : Color(red: 0.90, green: 0.92, blue: 0.97))
+                .ignoresSafeArea()
+                .animation(.easeInOut(duration: 0.55), value: store.isPrivateMode)
+
+            AuroraBackground(isPrivate: store.isPrivateMode)
+                .opacity(0.55)
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 18) {
+                    Text(store.isPrivateMode ? "私密分頁" : "分頁")
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .foregroundStyle(store.isPrivateMode ? Color.white : Color.primary)
+                        .padding(.top, 58)
+                        .staggerIn(index: 0, appeared: appeared)
+
+                    let columns = [GridItem(.flexible(), spacing: 16),
+                                   GridItem(.flexible(), spacing: 16)]
+                    LazyVGrid(columns: columns, spacing: 18) {
+                        ForEach(Array(store.tabs.enumerated()), id: \.element.id) { index, tab in
+                            TabCardView(
+                                store: store,
+                                tab: tab,
+                                isSelected: tab.id == store.selectedID,
+                                isHiddenForFlight: tab.id == flyingTabID,
+                                onSelect: { onSelect(tab) })
+                                .staggerIn(index: index + 1, appeared: appeared)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    Spacer(minLength: 110)
+                }
+            }
+        }
+        .onAppear {
+            appeared = false
+            DispatchQueue.main.async {
+                withAnimation { appeared = true }
+            }
+            // 進總覽時更新所有分頁快照
+            for tab in store.tabs { tab.refreshSnapshot() }
+        }
+    }
+}
+
+struct TabCardView: View {
+    @ObservedObject var store: BrowserStore
+    @ObservedObject var tab: BrowserTab
+    let isSelected: Bool
+    let isHiddenForFlight: Bool
+    var onSelect: () -> Void
+
+    @State private var dragOffset: CGSize = .zero
+    @State private var isFlyingOut = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // 標題列
+            HStack(spacing: 7) {
+                if let url = tab.currentURL {
+                    FaviconView(urlString: url.absoluteString, size: 20, cornerRadius: 6)
+                } else {
+                    Image(systemName: tab.isPrivate ? "eye.slash.fill" : "sparkles")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(tab.isPrivate ? Color.purple : Color.indigo)
+                        .frame(width: 20, height: 20)
+                }
+                Text(tab.displayTitle)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .foregroundStyle(Color.primary)
+                Spacer()
+                Button {
+                    flyOutAndClose()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .frame(width: 24, height: 24)
+                        .background(Color.primary.opacity(0.09), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PressableStyle())
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+
+            // 頁面預覽
+            ZStack {
+                if let snapshot = tab.snapshot {
+                    Image(uiImage: snapshot)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    AuroraBackground(isPrivate: tab.isPrivate)
+                    VStack(spacing: 8) {
+                        Image(systemName: tab.isPrivate ? "eye.slash.fill" : "sparkles")
+                            .font(.system(size: 30, weight: .semibold))
+                            .foregroundStyle(tab.isPrivate ? Color.white.opacity(0.85) : Color.indigo)
+                        Text(tab.displayDomain)
+                            .font(.caption)
+                            .foregroundStyle(tab.isPrivate ? Color.white.opacity(0.7) : Color.secondary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                    }
+                }
+                if tab.isPrivate {
+                    VStack {
+                        HStack {
+                            Label("私密", systemImage: "eye.slash.fill")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.purple.opacity(0.85), in: Capsule())
+                            Spacer()
+                        }
+                        Spacer()
+                    }
+                    .padding(8)
+                }
+            }
+            .frame(height: 210)
+            .clipped()
+        }
+        .background(Color(uiColor: .systemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(isSelected ? Color.indigo.opacity(0.85) : Color.black.opacity(0.06),
+                        lineWidth: isSelected ? 2.6 : 1)
+        }
+        .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
+        .background {
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: CardFrameKey.self,
+                    value: [tab.id: geo.frame(in: .named("root"))])
+            }
+        }
+        .opacity(isHiddenForFlight ? 0 : 1)
+        .offset(dragOffset)
+        .rotationEffect(.degrees(Double(dragOffset.width) / 22))
+        .scaleEffect(isFlyingOut ? 0.85 : 1)
+        .onTapGesture {
+            guard !isFlyingOut else { return }
+            onSelect()
+        }
+        .gesture(
+            DragGesture(minimumDistance: 18)
+                .onChanged { value in
+                    // 以水平滑動為主，垂直阻尼，避免跟捲動打架
+                    dragOffset = CGSize(
+                        width: value.translation.width,
+                        height: value.translation.height * 0.35)
+                }
+                .onEnded { value in
+                    let dx = value.translation.width
+                    let velocity = value.predictedEndTranslation.width - dx
+                    if abs(dx) > 95 || abs(velocity) > 220 {
+                        flyOutAndClose(direction: dx >= 0 ? 1 : -1)
+                    } else {
+                        withAnimation(.spring(response: 0.42, dampingFraction: 0.72)) {
+                            dragOffset = .zero
+                        }
+                    }
+                }
+        )
+        .contextMenu {
+            Button {
+                store.duplicateTab(tab)
+            } label: {
+                Label("複製分頁", systemImage: "plus.square.on.square")
+            }
+            if let url = tab.currentURL {
+                Button {
+                    store.toggleFavorite(title: tab.displayTitle, urlString: url.absoluteString)
+                } label: {
+                    Label(store.isFavorite(urlString: url.absoluteString) ? "移除我的最愛" : "加入我的最愛",
+                          systemImage: "star")
+                }
+            }
+            Button(role: .destructive) {
+                flyOutAndClose()
+            } label: {
+                Label("關閉分頁", systemImage: "xmark")
+            }
+        }
+    }
+
+    private func flyOutAndClose(direction: CGFloat = 1) {
+        guard !isFlyingOut else { return }
+        isFlyingOut = true
+        Haptics.tap(.medium)
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) {
+            dragOffset = CGSize(width: direction * 520, height: -60)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.82)) {
+                store.closeTab(tab)
+            }
+        }
+    }
+}

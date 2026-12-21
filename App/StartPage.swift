@@ -1,0 +1,206 @@
+import SwiftUI
+
+/// 起始頁：流動光暈背景 + 我的最愛（預設空白，絕不預填）+ 最近瀏覽。
+struct StartPageView: View {
+    @ObservedObject var store: BrowserStore
+    let tab: BrowserTab
+    var onSearchTap: () -> Void
+
+    @State private var appeared = false
+
+    var body: some View {
+        ZStack {
+            AuroraBackground(isPrivate: tab.isPrivate)
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 26) {
+                    header
+                    searchPill
+                    if tab.isPrivate {
+                        privateNotice
+                    }
+                    favoritesSection
+                    if !tab.isPrivate, !store.history.isEmpty {
+                        recentSection
+                    }
+                    Spacer(minLength: 130)
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, 64)
+            }
+        }
+        .onAppear {
+            appeared = false
+            DispatchQueue.main.async {
+                withAnimation { appeared = true }
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(spacing: 8) {
+            Image(systemName: tab.isPrivate ? "eye.slash.fill" : "sparkles")
+                .font(.system(size: 34, weight: .semibold))
+                .foregroundStyle(tab.isPrivate ? Color.purple.opacity(0.9) : Color.indigo)
+                .scaleEffect(appeared ? 1 : 0.5)
+                .opacity(appeared ? 1 : 0)
+                .animation(.spring(response: 0.55, dampingFraction: 0.6), value: appeared)
+            Text(tab.isPrivate ? "私密瀏覽" : "流光瀏覽器")
+                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .foregroundStyle(tab.isPrivate ? Color.white : Color.primary)
+            Text(tab.isPrivate ? "這個分頁不會留下歷史與 Cookie" : "輕觸下方開始探索")
+                .font(.subheadline)
+                .foregroundStyle(tab.isPrivate ? Color.white.opacity(0.65) : Color.secondary)
+        }
+        .staggerIn(index: 0, appeared: appeared)
+    }
+
+    private var searchPill: some View {
+        Button {
+            onSearchTap()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                Text("搜尋或輸入網址")
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .font(.body)
+            .padding(.horizontal, 18)
+            .frame(height: 54)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressableStyle())
+        .glassEffect(.regular.interactive(), in: Capsule())
+        .staggerIn(index: 1, appeared: appeared)
+    }
+
+    private var privateNotice: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "lock.shield.fill")
+                .font(.title3)
+                .foregroundStyle(Color.purple.opacity(0.9))
+            Text("私密分頁使用獨立的非持久資料儲存，關閉分頁後即清除。下載的檔案仍會存到「文件」。")
+                .font(.footnote)
+                .foregroundStyle(Color.white.opacity(0.8))
+                .multilineTextAlignment(.leading)
+            Spacer()
+        }
+        .padding(16)
+        .glassEffect(.regular.tint(Color.indigo.opacity(0.35)), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .staggerIn(index: 2, appeared: appeared)
+    }
+
+    @ViewBuilder
+    private var favoritesSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("我的最愛")
+                    .font(.headline)
+                    .foregroundStyle(tab.isPrivate ? Color.white : Color.primary)
+                Spacer()
+                if !store.favorites.isEmpty {
+                    Button("編輯") {
+                        store.activeSheet = .favorites
+                    }
+                    .font(.subheadline)
+                }
+            }
+
+            if store.favorites.isEmpty {
+                emptyFavorites
+            } else {
+                let columns = Array(repeating: GridItem(.flexible(), spacing: 16), count: 4)
+                LazyVGrid(columns: columns, spacing: 18) {
+                    ForEach(Array(store.favorites.enumerated()), id: \.element.id) { index, favorite in
+                        Button {
+                            store.openURLString(favorite.url)
+                        } label: {
+                            VStack(spacing: 8) {
+                                FaviconView(urlString: favorite.url, size: 56, cornerRadius: 16)
+                                    .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
+                                Text(favorite.title)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                    .foregroundStyle(tab.isPrivate ? Color.white.opacity(0.85) : Color.primary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressableStyle())
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                store.removeFavorite(favorite)
+                            } label: {
+                                Label("移除我的最愛", systemImage: "star.slash")
+                            }
+                        }
+                        .staggerIn(index: index + 2, appeared: appeared)
+                    }
+                }
+            }
+        }
+        .staggerIn(index: 2, appeared: appeared)
+    }
+
+    private var emptyFavorites: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "star")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(tab.isPrivate ? Color.white.opacity(0.6) : Color.secondary)
+            Text("還沒有我的最愛")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tab.isPrivate ? Color.white : Color.primary)
+            Text("瀏覽網頁時點地址列左邊的選單，\n選「加入我的最愛」就會出現在這裡。")
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(tab.isPrivate ? Color.white.opacity(0.6) : Color.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 26)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private var recentSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("最近瀏覽")
+                .font(.headline)
+            VStack(spacing: 0) {
+                ForEach(Array(store.history.prefix(5).enumerated()), id: \.element.id) { index, entry in
+                    Button {
+                        store.openURLString(entry.url)
+                    } label: {
+                        HStack(spacing: 12) {
+                            FaviconView(urlString: entry.url, size: 34, cornerRadius: 10)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.title)
+                                    .font(.subheadline)
+                                    .lineLimit(1)
+                                    .foregroundStyle(Color.primary)
+                                Text(URLTools.displayDomain(for: entry.url))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableStyle(haptic: nil))
+                    .staggerIn(index: index + 4, appeared: appeared)
+                    if index < min(store.history.count, 5) - 1 {
+                        Divider().padding(.leading, 60)
+                    }
+                }
+            }
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .staggerIn(index: 4, appeared: appeared)
+    }
+}

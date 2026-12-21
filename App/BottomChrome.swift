@@ -1,0 +1,656 @@
+import SwiftUI
+
+/// 底部浮動玻璃列的全部狀態，靠 glassEffectID 在同一 GlassEffectContainer 內形變：
+/// 一般列（左圓形上一頁／中膠囊地址／右圓形分頁）→ 搜尋展開 → 選單展開 → 迷你膠囊 → 分頁總覽工具列。
+struct BottomChrome: View {
+    @ObservedObject var store: BrowserStore
+    /// 目前分頁要獨立觀察，進度/網域/上一頁狀態才會即時刷新
+    @ObservedObject var tab: BrowserTab
+    let namespace: Namespace.ID
+    @Binding var pageDragOffset: CGFloat
+    var onOpenOverview: () -> Void
+    var onCloseOverview: () -> Void
+
+    @FocusState private var searchFocused: Bool
+    @State private var capsuleDrag: CGFloat = 0
+    @State private var suppressTapUntil: Date = .distantPast
+    @State private var suggestionsAppeared = false
+    @State private var menuAppeared = false
+
+    private var glassTint: Color? {
+        store.isPrivateMode ? Color.indigo.opacity(0.45) : nil
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if store.showSearch {
+                suggestionsPanel
+                searchRow
+            } else if store.showMenu {
+                menuPanel
+                circleRow(capsuleVisible: false)
+            } else if store.showOverview {
+                overviewToolbar
+            } else if store.barMini {
+                miniCapsule
+            } else {
+                circleRow(capsuleVisible: true)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+        .onChange(of: store.showSearch) { _, open in
+            if open {
+                suggestionsAppeared = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    withAnimation { suggestionsAppeared = true }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
+                    searchFocused = true
+                }
+            } else {
+                searchFocused = false
+            }
+        }
+        .onChange(of: store.showMenu) { _, open in
+            if open {
+                menuAppeared = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    withAnimation { menuAppeared = true }
+                }
+            }
+        }
+    }
+
+    // MARK: - 一般列：左圓形上一頁 / 中膠囊 / 右圓形分頁
+
+    private func circleRow(capsuleVisible: Bool) -> some View {
+        HStack(spacing: 12) {
+            backButton
+            if capsuleVisible {
+                addressCapsule
+            } else {
+                Spacer()
+            }
+            tabsButton
+        }
+    }
+
+    private var backButton: some View {
+        Button {
+            if tab.canGoBack {
+                tab.goBack()
+            }
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: 52, height: 52)
+                .contentShape(Circle())
+                .opacity(tab.canGoBack ? 1 : 0.35)
+        }
+        .buttonStyle(PressableStyle())
+        .glassEffect(.regular.tint(glassTint).interactive(), in: Circle())
+        .glassEffectID("back", in: namespace)
+        .glassEffectTransition(.matchedGeometry)
+        .contextMenu {
+            Button {
+                tab.goForward()
+            } label: {
+                Label("下一頁", systemImage: "chevron.right")
+            }
+            .disabled(!tab.canGoForward)
+            Button {
+                tab.reload()
+            } label: {
+                Label("重新整理", systemImage: "arrow.clockwise")
+            }
+        }
+    }
+
+    private var tabsButton: some View {
+        Button {
+            onOpenOverview()
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(lineWidth: 1.8)
+                    .frame(width: 21, height: 21)
+                    .offset(x: 3.5, y: -3.5)
+                    .opacity(0.55)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(lineWidth: 1.8)
+                    .frame(width: 21, height: 21)
+                    .offset(x: -3.5, y: 3.5)
+                Text("\(store.tabs.count)")
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .offset(x: -3.5, y: 3.5)
+            }
+            .frame(width: 52, height: 52)
+            .contentShape(Circle())
+        }
+        .buttonStyle(PressableStyle())
+        .glassEffect(.regular.tint(glassTint).interactive(), in: Circle())
+        .glassEffectID("tabs", in: namespace)
+        .glassEffectTransition(.matchedGeometry)
+        .contextMenu {
+            Button {
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
+                    _ = store.newTab(isPrivate: false)
+                }
+            } label: {
+                Label("新增分頁", systemImage: "plus")
+            }
+            Button {
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
+                    _ = store.newTab(isPrivate: true)
+                }
+            } label: {
+                Label("新增私密分頁", systemImage: "eye.slash")
+            }
+        }
+    }
+
+    /// 中膠囊：左選單圖示、中央網域、右重新整理。左右滑切換分頁（跟手＋橡皮筋）。
+    private var addressCapsule: some View {
+        HStack(spacing: 4) {
+            Button {
+                withAnimation(.spring(response: 0.52, dampingFraction: 0.76)) {
+                    store.showMenu = true
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 16, weight: .bold))
+                    .frame(width: 42, height: 52)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+
+            HStack(spacing: 6) {
+                if tab.isPrivate {
+                    Image(systemName: "eye.slash.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.purple)
+                } else if tab.currentURL != nil {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                Text(tab.displayDomain)
+                    .font(.system(size: 16, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard Date() > suppressTapUntil else { return }
+                openSearch()
+            }
+
+            Button {
+                if tab.isLoading {
+                    tab.stopLoading()
+                } else {
+                    tab.reload()
+                }
+            } label: {
+                Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 42, height: 52)
+                    .contentShape(Rectangle())
+                    .rotationEffect(.degrees(tab.isLoading ? 0 : 0))
+            }
+            .buttonStyle(PressableStyle())
+            .opacity(tab.isStartPage && !tab.isLoading ? 0.35 : 1)
+        }
+        .frame(height: 52)
+        .glassEffect(.regular.tint(glassTint).interactive(), in: Capsule())
+        .glassEffectID("address", in: namespace)
+        .glassEffectTransition(.matchedGeometry)
+        .overlay {
+            ShimmerProgress(progress: tab.progress, isLoading: tab.isLoading)
+        }
+        .offset(x: capsuleDrag)
+        .simultaneousGesture(tabSwipeGesture)
+    }
+
+    private var tabSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 16)
+            .onChanged { value in
+                let dx = value.translation.width
+                let hasTarget = (dx < 0 && store.selectedIndex < store.tabs.count - 1)
+                    || (dx > 0 && store.selectedIndex > 0)
+                // 沒有相鄰分頁時橡皮筋阻尼
+                let damped = hasTarget ? dx : dx * 0.32
+                capsuleDrag = damped
+                pageDragOffset = damped
+            }
+            .onEnded { value in
+                let dx = value.translation.width
+                let velocity = value.predictedEndTranslation.width - dx
+                suppressTapUntil = Date().addingTimeInterval(0.25)
+                withAnimation(.spring(response: 0.48, dampingFraction: 0.78)) {
+                    capsuleDrag = 0
+                    pageDragOffset = 0
+                    if (dx < -64 || velocity < -140), store.selectedIndex < store.tabs.count - 1 {
+                        store.selectAdjacent(offset: 1)
+                    } else if (dx > 64 || velocity > 140), store.selectedIndex > 0 {
+                        store.selectAdjacent(offset: -1)
+                    }
+                }
+            }
+    }
+
+    // MARK: - 迷你膠囊（捲動時縮小，點按展開）
+
+    private var miniCapsule: some View {
+        HStack {
+            Spacer()
+            Button {
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.74)) {
+                    store.barMini = false
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if tab.isPrivate {
+                        Image(systemName: "eye.slash.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.purple)
+                    }
+                    Text(tab.displayDomain)
+                        .font(.system(size: 14, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(.horizontal, 18)
+                .frame(height: 40)
+                .frame(maxWidth: 230)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(PressableStyle())
+            .glassEffect(.regular.tint(glassTint).interactive(), in: Capsule())
+            .glassEffectID("address", in: namespace)
+            .glassEffectTransition(.matchedGeometry)
+            .overlay {
+                ShimmerProgress(progress: tab.progress, isLoading: tab.isLoading)
+            }
+            Spacer()
+        }
+    }
+
+    // MARK: - 搜尋展開（膠囊形變成全寬搜尋欄）
+
+    private func openSearch() {
+        store.searchText = tab.currentURL?.absoluteString ?? ""
+        withAnimation(.spring(response: 0.52, dampingFraction: 0.78)) {
+            store.showSearch = true
+            store.barMini = false
+        }
+    }
+
+    private func closeSearch() {
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+            store.showSearch = false
+        }
+    }
+
+    private func submitSearch() {
+        let text = store.searchText
+        closeSearch()
+        store.loadInput(text)
+    }
+
+    private var searchRow: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("搜尋或輸入網址", text: $store.searchText)
+                    .font(.system(size: 17))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                    .keyboardType(.webSearch)
+                    .submitLabel(.go)
+                    .focused($searchFocused)
+                    .onSubmit { submitSearch() }
+                if !store.searchText.isEmpty {
+                    Button {
+                        store.searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(PressableStyle(haptic: nil))
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 54)
+            .glassEffect(.regular.tint(glassTint).interactive(), in: Capsule())
+            .glassEffectID("address", in: namespace)
+            .glassEffectTransition(.matchedGeometry)
+
+            Button("取消") {
+                closeSearch()
+            }
+            .font(.system(size: 16, weight: .medium))
+            .buttonStyle(PressableStyle())
+            .transition(.move(edge: .trailing).combined(with: .opacity))
+        }
+    }
+
+    private var suggestionsPanel: some View {
+        let query = store.searchText.trimmingCharacters(in: .whitespaces)
+        let suggestions = store.suggestions(for: query)
+        return VStack(spacing: 0) {
+            if !query.isEmpty {
+                suggestionRow(
+                    icon: URLTools.isSearchQuery(query) ? "magnifyingglass" : "arrow.up.forward.app",
+                    title: URLTools.isSearchQuery(query) ? "在 Google 搜尋「\(query)」" : "前往 \(query)",
+                    subtitle: nil,
+                    faviconURL: nil,
+                    index: 0
+                ) {
+                    submitSearch()
+                }
+                if !suggestions.isEmpty {
+                    Divider().padding(.leading, 58)
+                }
+            }
+            ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
+                suggestionRow(
+                    icon: suggestion.isFavorite ? "star.fill" : "clock.arrow.circlepath",
+                    title: suggestion.title,
+                    subtitle: URLTools.displayDomain(for: suggestion.url),
+                    faviconURL: suggestion.url,
+                    index: index + 1
+                ) {
+                    closeSearch()
+                    store.openURLString(suggestion.url)
+                }
+                if index < suggestions.count - 1 {
+                    Divider().padding(.leading, 58)
+                }
+            }
+            if query.isEmpty && suggestions.isEmpty {
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(.secondary)
+                    Text("輸入網址或關鍵字開始瀏覽")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+            }
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .glassEffect(.regular.tint(glassTint), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .glassEffectID("suggestions", in: namespace)
+        .glassEffectTransition(.materialize)
+        .animation(.spring(response: 0.45, dampingFraction: 0.82), value: store.searchText)
+    }
+
+    private func suggestionRow(icon: String, title: String, subtitle: String?,
+                               faviconURL: String?, index: Int,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                if let faviconURL {
+                    FaviconView(urlString: faviconURL, size: 32, cornerRadius: 9)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 32, height: 32)
+                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .foregroundStyle(Color.primary)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer()
+                Image(systemName: icon == "star.fill" ? "star.fill" : "arrow.up.left")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(icon == "star.fill" ? Color.yellow : Color.secondary.opacity(0.6))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle(haptic: nil))
+        .staggerIn(index: index, appeared: suggestionsAppeared)
+    }
+
+    // MARK: - 頁面選單（從膠囊 gooey 展開）
+
+    private func closeMenu() {
+        withAnimation(.spring(response: 0.48, dampingFraction: 0.8)) {
+            store.showMenu = false
+        }
+    }
+
+    private struct MenuItem: Identifiable {
+        var id: String
+        var title: String
+        var icon: String
+        var tint: Color
+        var isOn: Bool = false
+        var isEnabled: Bool = true
+        var action: () -> Void
+    }
+
+    private var menuItems: [MenuItem] {
+        let hasPage = tab.currentURL != nil
+        let isFav = tab.currentURL.map { store.isFavorite(urlString: $0.absoluteString) } ?? false
+        return [
+            MenuItem(id: "favorite",
+                     title: isFav ? "移除最愛" : "加入最愛",
+                     icon: isFav ? "star.fill" : "star",
+                     tint: .yellow, isEnabled: hasPage) {
+                store.toggleFavoriteForCurrentPage()
+                closeMenu()
+            },
+            MenuItem(id: "share", title: "分享", icon: "square.and.arrow.up",
+                     tint: .blue, isEnabled: hasPage) {
+                if let url = tab.currentURL {
+                    closeMenu()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        store.activeSheet = .share(url)
+                    }
+                }
+            },
+            MenuItem(id: "find", title: "頁面尋找", icon: "text.magnifyingglass",
+                     tint: .teal, isEnabled: hasPage) {
+                closeMenu()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    tab.presentFind()
+                }
+            },
+            MenuItem(id: "desktop", title: "桌面版網站", icon: "desktopcomputer",
+                     tint: .indigo, isOn: tab.desktopMode) {
+                tab.toggleDesktopMode()
+                closeMenu()
+            },
+            MenuItem(id: "reload",
+                     title: tab.isLoading ? "停止載入" : "重新整理",
+                     icon: tab.isLoading ? "xmark" : "arrow.clockwise",
+                     tint: .green, isEnabled: hasPage || tab.isLoading) {
+                if tab.isLoading { tab.stopLoading() } else { tab.reload() }
+                closeMenu()
+            },
+            MenuItem(id: "newTab", title: "新增分頁", icon: "plus",
+                     tint: .purple) {
+                closeMenu()
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
+                    _ = store.newTab(isPrivate: false)
+                }
+            },
+            MenuItem(id: "privateTab", title: "私密分頁", icon: "eye.slash.fill",
+                     tint: .purple) {
+                closeMenu()
+                withAnimation(.spring(response: 0.55, dampingFraction: 0.8)) {
+                    _ = store.newTab(isPrivate: true)
+                }
+            },
+            MenuItem(id: "history", title: "歷史紀錄", icon: "clock.arrow.circlepath",
+                     tint: .orange) {
+                closeMenu()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    store.activeSheet = .history
+                }
+            },
+            MenuItem(id: "favorites", title: "我的最愛", icon: "star.square.on.square",
+                     tint: .pink) {
+                closeMenu()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    store.activeSheet = .favorites
+                }
+            }
+        ]
+    }
+
+    private var menuPanel: some View {
+        VStack(spacing: 14) {
+            // 頁面資訊列
+            HStack(spacing: 12) {
+                if let url = tab.currentURL {
+                    FaviconView(urlString: url.absoluteString, size: 40, cornerRadius: 12)
+                } else {
+                    Image(systemName: tab.isPrivate ? "eye.slash.fill" : "sparkles")
+                        .font(.system(size: 18, weight: .semibold))
+                        .frame(width: 40, height: 40)
+                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tab.displayTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Text(tab.isStartPage ? (tab.isPrivate ? "私密起始頁" : "起始頁") : tab.displayDomain)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button {
+                    closeMenu()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .frame(width: 32, height: 32)
+                        .background(Color.primary.opacity(0.08), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PressableStyle())
+            }
+            .staggerIn(index: 0, appeared: menuAppeared)
+
+            let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(Array(menuItems.enumerated()), id: \.element.id) { index, item in
+                    Button {
+                        item.action()
+                    } label: {
+                        VStack(spacing: 7) {
+                            ZStack {
+                                Circle()
+                                    .fill(item.tint.opacity(item.isOn ? 0.95 : 0.16))
+                                    .frame(width: 44, height: 44)
+                                Image(systemName: item.icon)
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(item.isOn ? Color.white : item.tint)
+                            }
+                            Text(item.title)
+                                .font(.caption)
+                                .lineLimit(1)
+                                .foregroundStyle(Color.primary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Color.primary.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .opacity(item.isEnabled ? 1 : 0.35)
+                    }
+                    .buttonStyle(PressableStyle())
+                    .disabled(!item.isEnabled)
+                    .staggerIn(index: index + 1, appeared: menuAppeared)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity)
+        .glassEffect(.regular.tint(glassTint), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .glassEffectID("address", in: namespace)
+        .glassEffectTransition(.matchedGeometry)
+    }
+
+    // MARK: - 分頁總覽工具列（＋ / 搜尋・分頁數 / 完成，玻璃形變）
+
+    private var overviewToolbar: some View {
+        HStack(spacing: 12) {
+            Button {
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
+                    _ = store.newTab(isPrivate: store.isPrivateMode)
+                    store.showOverview = false
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 19, weight: .semibold))
+                    .frame(width: 52, height: 52)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PressableStyle())
+            .glassEffect(.regular.tint(glassTint).interactive(), in: Circle())
+            .glassEffectID("back", in: namespace)
+            .glassEffectTransition(.matchedGeometry)
+
+            Button {
+                withAnimation(.spring(response: 0.52, dampingFraction: 0.78)) {
+                    store.showOverview = false
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    openSearch()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    Text("\(store.tabs.count) 個分頁")
+                        .font(.system(size: 16, weight: .medium))
+                    if store.isPrivateMode {
+                        Image(systemName: "eye.slash.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.purple)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(PressableStyle())
+            .glassEffect(.regular.tint(glassTint).interactive(), in: Capsule())
+            .glassEffectID("address", in: namespace)
+            .glassEffectTransition(.matchedGeometry)
+
+            Button("完成") {
+                onCloseOverview()
+            }
+            .font(.system(size: 16, weight: .semibold))
+            .padding(.horizontal, 20)
+            .frame(height: 52)
+            .buttonStyle(PressableStyle())
+            .glassEffect(.regular.tint(glassTint).interactive(), in: Capsule())
+            .glassEffectID("tabs", in: namespace)
+            .glassEffectTransition(.matchedGeometry)
+        }
+    }
+}
