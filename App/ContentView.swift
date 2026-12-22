@@ -41,7 +41,7 @@ struct ContentView: View {
 
                 // Safari 式頂部 scroll edge 遮罩：捲動內容進到狀態列區域時
                 // 模糊淡出，時間/訊號/電量永遠清晰，不與網頁文字重疊。
-                topScrollEdgeMask(topInset: geo.safeAreaInsets.top)
+                TopScrollEdgeMask(tab: store.selectedTab, topInset: geo.safeAreaInsets.top)
                     .zIndex(1)
 
                 if store.showOverview {
@@ -253,32 +253,7 @@ struct ContentView: View {
         }
     }
 
-    private func topScrollEdgeMask(topInset: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                LinearGradient(
-                    colors: [(store.isPrivateMode
-                        ? Color(red: 0.11, green: 0.11, blue: 0.12)
-                        : Color(uiColor: .systemBackground)).opacity(0.45),
-                             Color.clear],
-                    startPoint: .top, endPoint: .bottom)
-            }
-            .frame(height: topInset)
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.45),
-                        .init(color: .clear, location: 1)
-                    ],
-                    startPoint: .top, endPoint: .bottom))
-            Spacer()
-        }
-        .ignoresSafeArea(edges: .top)
-        .allowsHitTesting(false)
-    }
+    // 頂部 scroll edge 遮罩實作見檔案下方 TopScrollEdgeMask。
 
     // MARK: - Toast
 
@@ -714,5 +689,64 @@ struct PageContainer: View {
                 entered = true
             }
         }
+    }
+}
+
+/// Safari 式頂部 scroll edge 遮罩。
+///
+/// WebView frame 從狀態列下方開始，狀態列區底下沒有網頁內容可模糊；
+/// 舊版把 ultraThinMaterial 疊在實色背景上，深色模式就變成一塊灰帶、
+/// 下緣硬切（Ian 實機截圖）。改法：
+/// - 狀態列區填「網頁自己的底色」（underPageBackgroundColor），與頁面
+///   無縫同色，不再是灰色塊，時間/電量清晰；
+/// - 邊界下方 36pt 用真模糊（ultraThinMaterial）＋底色漸層淡出，
+///   捲動內容在頂部邊界被模糊漸隱、沒有硬切線，效果同 Safari；
+/// - 起始頁不延伸淡出區（標題已有 topInset+18 間距），不蓋頁首。
+struct TopScrollEdgeMask: View {
+    @ObservedObject var tab: BrowserTab
+    let topInset: CGFloat
+
+    private var pageColor: Color {
+        if tab.isPrivate { return Color(red: 0.11, green: 0.11, blue: 0.12) }
+        if tab.isStartPage { return Color(uiColor: .systemBackground) }
+        return Color(uiColor: tab.underPageColor ?? .systemBackground)
+    }
+
+    var body: some View {
+        let fade: CGFloat = tab.isStartPage ? 0 : 36
+        let total = max(topInset + fade, 1)
+        let boundary = topInset / total
+        VStack(spacing: 0) {
+            ZStack {
+                // 邊界下方真模糊：mask 只在邊界以下生效，狀態列區不疊
+                // material（疊了就會灰），模糊強度往下淡出。
+                if fade > 0 {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0),
+                                    .init(color: .clear, location: boundary),
+                                    .init(color: .black, location: boundary + 0.12),
+                                    .init(color: .clear, location: 1)
+                                ],
+                                startPoint: .top, endPoint: .bottom))
+                }
+                // 網頁底色：狀態列區不透明同色，邊界以下漸層淡出到透明。
+                LinearGradient(
+                    stops: [
+                        .init(color: pageColor, location: 0),
+                        .init(color: pageColor, location: boundary),
+                        .init(color: pageColor.opacity(0), location: 1)
+                    ],
+                    startPoint: .top, endPoint: .bottom)
+            }
+            .frame(height: total)
+            Spacer()
+        }
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.25), value: tab.isStartPage)
     }
 }
