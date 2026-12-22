@@ -103,14 +103,24 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         webView.findInteraction?.presentFindNavigator(showingReplace: false)
     }
 
-    func refreshSnapshot() {
+    private var snapshotInFlight = false
+    private var lastSnapshotAt: Date = .distantPast
+
+    /// 快照有快取（snapshot 屬性）且節流：擷取中不重複、1.2 秒內不重擷，
+    /// 避免進總覽/切分頁時對每個分頁狂擷取。
+    func refreshSnapshot(force: Bool = false) {
         guard !isStartPage, webView.bounds.width > 10 else { return }
+        guard !snapshotInFlight else { return }
+        if !force, snapshot != nil, Date().timeIntervalSince(lastSnapshotAt) < 1.2 { return }
+        snapshotInFlight = true
+        lastSnapshotAt = Date()
         let config = WKSnapshotConfiguration()
         config.rect = webView.bounds
         config.afterScreenUpdates = false
         webView.takeSnapshot(with: config) { [weak self] image, _ in
-            if let image {
-                DispatchQueue.main.async { self?.snapshot = image }
+            DispatchQueue.main.async {
+                self?.snapshotInFlight = false
+                if let image { self?.snapshot = image }
             }
         }
     }

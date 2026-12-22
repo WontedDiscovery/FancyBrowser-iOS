@@ -10,7 +10,10 @@ struct ContentView: View {
     @State private var flyFrame: CGRect = .zero
     @State private var flyCorner: CGFloat = 0
     @State private var flyingTabID: UUID?
+    /// 飛行 generation：舊 timer 不得清除新一次飛行
+    @State private var flyGeneration = 0
     @State private var didLaunchSetup = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
@@ -44,7 +47,7 @@ struct ContentView: View {
                         .transition(.opacity)
                         .allowsHitTesting(store.showSearch || store.showMenu)
                         .onTapGesture {
-                            withAnimation(.spring(response: 0.48, dampingFraction: 0.82)) {
+                            withAnimation(reduceMotion ? Anim.reduced : Anim.morphFast) {
                                 store.showSearch = false
                                 store.showMenu = false
                             }
@@ -74,6 +77,7 @@ struct ContentView: View {
                                 .combined(with: .scale(scale: 0.85)))
                     }
                     GlassEffectContainer(spacing: 26) {
+                        // iPad/寬版面：底部列置中限寬，不拉滿整屏
                         BottomChrome(
                             store: store,
                             tab: store.selectedTab,
@@ -82,6 +86,8 @@ struct ContentView: View {
                             onOpenOverview: { openOverview(screenSize: geo.size) },
                             onCloseOverview: { closeOverview(screenSize: geo.size) })
                     }
+                    .frame(maxWidth: 640)
+                    .frame(maxWidth: .infinity)
                 }
                 .zIndex(5)
             }
@@ -91,7 +97,8 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(store.isPrivateMode ? .dark : nil)
-        .animation(.spring(response: 0.52, dampingFraction: 0.82), value: store.selectedID)
+        .animation(reduceMotion ? Anim.reduced : Anim.morph, value: store.selectedID)
+        .animation(Anim.morphFast, value: store.barMini)
         .animation(.easeInOut(duration: 0.55), value: store.isPrivateMode)
         .onChange(of: store.selectedID) { oldID, _ in
             store.tabs.first(where: { $0.id == oldID })?.refreshSnapshot()
@@ -129,10 +136,12 @@ struct ContentView: View {
                     }
                     .offset(x: CGFloat(distance) * width
                         + pageDragOffset * (distance == 0 ? 1 : 0.55))
-                    .scaleEffect(distance == 0
+                    .scaleEffect(reduceMotion ? 1 : (distance == 0
                         ? (store.showSearch || store.showMenu ? 0.97 : 1)
-                        : 0.94)
+                        : 0.94))
                     .opacity(distance == 0 ? 1 : 0.45)
+                    // 鄰頁只露臉不可點，避免第二指誤觸
+                    .allowsHitTesting(distance == 0)
                     .zIndex(distance == 0 ? 1 : 0)
                 }
             }
@@ -159,42 +168,48 @@ struct ContentView: View {
 
     private func openOverview(screenSize: CGSize) {
         let tab = store.selectedTab
-        tab.refreshSnapshot()
+        tab.refreshSnapshot(force: true)
         Haptics.tap(.light)
-        if let snapshot = tab.snapshot {
+        flyGeneration += 1
+        let generation = flyGeneration
+        if !reduceMotion, let snapshot = tab.snapshot {
             flyingTabID = tab.id
             flyImage = snapshot
             flyFrame = CGRect(origin: .zero, size: screenSize)
             flyCorner = 0
-            withAnimation(.spring(response: 0.52, dampingFraction: 0.84)) {
+            withAnimation(Anim.morph) {
                 store.showOverview = true
             }
             // 等卡片版面完成、拿到目標位置後飛過去
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
-                flyToCard(tabID: tab.id, attempt: 0)
+                flyToCard(tabID: tab.id, attempt: 0, generation: generation)
             }
         } else {
-            withAnimation(.spring(response: 0.52, dampingFraction: 0.84)) {
+            flyingTabID = nil
+            flyImage = nil
+            withAnimation(reduceMotion ? Anim.reduced : Anim.morph) {
                 store.showOverview = true
             }
         }
     }
 
-    private func flyToCard(tabID: UUID, attempt: Int) {
+    private func flyToCard(tabID: UUID, attempt: Int, generation: Int) {
+        // 已被新一次飛行/關閉取代就放棄，不跟新動畫打架
+        guard generation == flyGeneration, store.showOverview else { return }
         if let target = cardFrames[tabID], target.width > 10 {
             withAnimation(.spring(response: 0.58, dampingFraction: 0.82)) {
                 flyFrame = target
                 flyCorner = 22
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.62) {
-                if flyingTabID == tabID {
+                if generation == flyGeneration {
                     flyingTabID = nil
                     flyImage = nil
                 }
             }
         } else if attempt < 6 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.07) {
-                flyToCard(tabID: tabID, attempt: attempt + 1)
+                flyToCard(tabID: tabID, attempt: attempt + 1, generation: generation)
             }
         } else {
             flyingTabID = nil
@@ -204,30 +219,38 @@ struct ContentView: View {
 
     private func selectFromOverview(_ tab: BrowserTab, screenSize: CGSize) {
         Haptics.tap(.light)
-        if let snapshot = tab.snapshot, let frame = cardFrames[tab.id], frame.width > 10 {
+        flyGeneration += 1
+        let generation = flyGeneration
+        if !reduceMotion, let snapshot = tab.snapshot, let frame = cardFrames[tab.id], frame.width > 10 {
             flyingTabID = tab.id
             flyImage = snapshot
             flyFrame = frame
             flyCorner = 22
             store.selectTab(tab)
             DispatchQueue.main.async {
+                guard generation == flyGeneration else { return }
                 withAnimation(.spring(response: 0.56, dampingFraction: 0.84)) {
                     flyFrame = CGRect(origin: .zero, size: screenSize)
                     flyCorner = 0
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
+                guard generation == flyGeneration else { return }
                 withAnimation(.easeOut(duration: 0.18)) {
                     store.showOverview = false
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.64) {
-                flyingTabID = nil
-                flyImage = nil
+                if generation == flyGeneration {
+                    flyingTabID = nil
+                    flyImage = nil
+                }
             }
         } else {
+            flyingTabID = nil
+            flyImage = nil
             store.selectTab(tab)
-            withAnimation(.spring(response: 0.52, dampingFraction: 0.84)) {
+            withAnimation(reduceMotion ? Anim.reduced : Anim.morph) {
                 store.showOverview = false
             }
         }
@@ -269,6 +292,14 @@ struct ContentView: View {
             }
         } else if args.contains("-private") {
             _ = store.newTab(isPrivate: true, zoom: false)
+        } else if args.contains("-library") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                store.activeSheet = .favorites
+            }
+        } else if args.contains("-history") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                store.activeSheet = .history
+            }
         }
         // -start：預設起始頁，不做任何事
     }
@@ -282,6 +313,7 @@ struct PageContainer: View {
     var onSearchTap: () -> Void
 
     @State private var entered: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(store: BrowserStore, tab: BrowserTab, isNewTab: Bool, onSearchTap: @escaping () -> Void) {
         _store = ObservedObject(wrappedValue: store)
@@ -300,14 +332,15 @@ struct PageContainer: View {
                     .background(Color(uiColor: .systemBackground))
             }
         }
-        .scaleEffect(entered ? 1 : 0.55, anchor: .bottomTrailing)
-        .blur(radius: entered ? 0 : 14)
+        .scaleEffect(entered || reduceMotion ? 1 : 0.55, anchor: .bottomTrailing)
+        .blur(radius: entered || reduceMotion ? 0 : 14)
         .opacity(entered ? 1 : 0)
         .onAppear {
             if isNewTab {
                 entered = false
                 DispatchQueue.main.async {
-                    withAnimation(.spring(response: 0.58, dampingFraction: 0.8)) {
+                    withAnimation(reduceMotion ? Anim.reduced
+                                  : .spring(response: 0.58, dampingFraction: 0.8)) {
                         entered = true
                     }
                 }

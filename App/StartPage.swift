@@ -25,6 +25,8 @@ struct StartPageView: View {
                     }
                     Spacer(minLength: 130)
                 }
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
                 .padding(.horizontal, 22)
                 .padding(.top, 64)
             }

@@ -1,15 +1,31 @@
 import SwiftUI
 
+// MARK: - 動畫 token（全專案共用同一組 spring，手感一致）
+
+enum Anim {
+    /// 主要形變：膠囊/選單/總覽/切分頁
+    static let morph = Animation.spring(response: 0.52, dampingFraction: 0.80)
+    /// 較快的形變：迷你膠囊、toast、建議面板
+    static let morphFast = Animation.spring(response: 0.45, dampingFraction: 0.82)
+    /// 按壓回饋
+    static let press = Animation.spring(response: 0.28, dampingFraction: 0.55)
+    /// 逐項彈入
+    static let stagger = Animation.spring(response: 0.48, dampingFraction: 0.72)
+    /// Reduce Motion 降級：短淡化、無過衝
+    static let reduced = Animation.easeInOut(duration: 0.2)
+}
+
 // MARK: - 按壓回饋（scale + 觸覺）
 
 struct PressableStyle: ButtonStyle {
     var haptic: UIImpactFeedbackGenerator.FeedbackStyle? = .light
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.88 : 1.0)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.88 : 1.0)
             .brightness(configuration.isPressed ? 0.06 : 0)
-            .animation(.spring(response: 0.28, dampingFraction: 0.55), value: configuration.isPressed)
+            .animation(Anim.press, value: configuration.isPressed)
             .onChange(of: configuration.isPressed) { _, pressed in
                 if pressed, let haptic { Haptics.tap(haptic) }
             }
@@ -22,6 +38,8 @@ struct FaviconView: View {
     let urlString: String
     var size: CGFloat = 28
     var cornerRadius: CGFloat = 8
+    /// 私密分頁傳 false：不把網域送去 Google 抓 favicon，只顯示首字
+    var allowRemote: Bool = true
 
     var body: some View {
         ZStack {
@@ -32,7 +50,7 @@ struct FaviconView: View {
             Text(String(URLTools.displayDomain(for: urlString).prefix(1)).uppercased())
                 .font(.system(size: size * 0.45, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
-            if let favicon = URLTools.faviconURL(for: urlString) {
+            if allowRemote, let favicon = URLTools.faviconURL(for: urlString) {
                 AsyncImage(url: favicon) { phase in
                     if let image = phase.image {
                         image
@@ -54,10 +72,11 @@ struct FaviconView: View {
 struct ShimmerProgress: View {
     let progress: Double
     let isLoading: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isLoading)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isLoading || reduceMotion)) { timeline in
+            let t = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
             let angle = Angle.degrees(t.truncatingRemainder(dividingBy: 1.6) / 1.6 * 360)
             ZStack {
                 // 內部進度填充：漸層寬度隨進度生長
@@ -94,16 +113,22 @@ struct ShimmerProgress: View {
 
 struct AuroraBackground: View {
     let isPrivate: Bool
+    /// 卡片預覽等非主畫面傳 false，靜態光暈不吃 CPU
+    var animated: Bool = true
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isDark: Bool { isPrivate || colorScheme == .dark }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !animated || reduceMotion)) { timeline in
+            let t = (animated && !reduceMotion) ? timeline.date.timeIntervalSinceReferenceDate : 0
             MeshGradient(
                 width: 3,
                 height: 3,
                 points: points(at: t),
                 colors: colors,
-                background: isPrivate ? Color.black : Color(red: 0.93, green: 0.95, blue: 1.0),
+                background: isDark ? Color.black : Color(red: 0.93, green: 0.95, blue: 1.0),
                 smoothsColors: true)
         }
         .ignoresSafeArea()
@@ -124,7 +149,7 @@ struct AuroraBackground: View {
     }
 
     private var colors: [Color] {
-        if isPrivate {
+        if isDark {
             return [
                 Color(red: 0.05, green: 0.04, blue: 0.14),
                 Color(red: 0.12, green: 0.06, blue: 0.30),
@@ -156,15 +181,19 @@ struct AuroraBackground: View {
 struct StaggerIn: ViewModifier {
     let index: Int
     let appeared: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .opacity(appeared ? 1 : 0)
-            .scaleEffect(appeared ? 1 : 0.72)
-            .offset(y: appeared ? 0 : 16)
+            .scaleEffect(appeared || reduceMotion ? 1 : 0.72)
+            .offset(y: appeared || reduceMotion ? 0 : 16)
+            // 還沒出現時不可點，避免點到看不見的項目
+            .allowsHitTesting(appeared)
             .animation(
-                .spring(response: 0.48, dampingFraction: 0.72)
-                    .delay(Double(min(index, 12)) * 0.035),
+                reduceMotion
+                    ? Anim.reduced
+                    : Anim.stagger.delay(Double(min(index, 12)) * 0.035),
                 value: appeared)
     }
 }

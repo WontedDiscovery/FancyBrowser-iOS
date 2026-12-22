@@ -12,10 +12,14 @@ struct BottomChrome: View {
     var onCloseOverview: () -> Void
 
     @FocusState private var searchFocused: Bool
-    @State private var capsuleDrag: CGFloat = 0
+    /// GestureState：手勢被系統取消時自動歸零，頁面不會永久偏位
+    @GestureState private var capsuleDragState: CGFloat = 0
     @State private var suppressTapUntil: Date = .distantPast
     @State private var suggestionsAppeared = false
     @State private var menuAppeared = false
+    /// 面板內容實測高度：面板高度 = min(內容, 上限)，橫向/鍵盤時可捲動不溢出
+    @State private var suggestionsContentHeight: CGFloat = 60
+    @State private var menuContentHeight: CGFloat = 200
 
     private var glassTint: Color? {
         store.isPrivateMode ? Color.indigo.opacity(0.45) : nil
@@ -43,9 +47,11 @@ struct BottomChrome: View {
             if open {
                 suggestionsAppeared = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    guard store.showSearch else { return }
                     withAnimation { suggestionsAppeared = true }
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
+                    guard store.showSearch else { return }
                     searchFocused = true
                 }
             } else {
@@ -56,8 +62,16 @@ struct BottomChrome: View {
             if open {
                 menuAppeared = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    guard store.showMenu else { return }
                     withAnimation { menuAppeared = true }
                 }
+            }
+        }
+        .onChange(of: capsuleDragState) { _, value in
+            if value == 0 {
+                withAnimation(Anim.morphFast) { pageDragOffset = 0 }
+            } else {
+                pageDragOffset = value
             }
         }
     }
@@ -210,27 +224,25 @@ struct BottomChrome: View {
         .overlay {
             ShimmerProgress(progress: tab.progress, isLoading: tab.isLoading)
         }
-        .offset(x: capsuleDrag)
+        .offset(x: capsuleDragState)
         .simultaneousGesture(tabSwipeGesture)
     }
 
     private var tabSwipeGesture: some Gesture {
         DragGesture(minimumDistance: 16)
-            .onChanged { value in
+            .updating($capsuleDragState) { value, state, _ in
                 let dx = value.translation.width
                 let hasTarget = (dx < 0 && store.selectedIndex < store.tabs.count - 1)
                     || (dx > 0 && store.selectedIndex > 0)
-                // 沒有相鄰分頁時橡皮筋阻尼
+                // 沒有相鄰分頁時橡皮筋阻尼；上限避免拖出螢幕外
                 let damped = hasTarget ? dx : dx * 0.32
-                capsuleDrag = damped
-                pageDragOffset = damped
+                state = min(max(damped, -220), 220)
             }
             .onEnded { value in
                 let dx = value.translation.width
                 let velocity = value.predictedEndTranslation.width - dx
                 suppressTapUntil = Date().addingTimeInterval(0.25)
-                withAnimation(.spring(response: 0.48, dampingFraction: 0.78)) {
-                    capsuleDrag = 0
+                withAnimation(Anim.morphFast) {
                     pageDragOffset = 0
                     if (dx < -64 || velocity < -140), store.selectedIndex < store.tabs.count - 1 {
                         store.selectAdjacent(offset: 1)
@@ -341,7 +353,8 @@ struct BottomChrome: View {
     private var suggestionsPanel: some View {
         let query = store.searchText.trimmingCharacters(in: .whitespaces)
         let suggestions = store.suggestions(for: query)
-        return VStack(spacing: 0) {
+        return ScrollView(showsIndicators: false) {
+          VStack(spacing: 0) {
             if !query.isEmpty {
                 suggestionRow(
                     icon: URLTools.isSearchQuery(query) ? "magnifyingglass" : "arrow.up.forward.app",
@@ -383,9 +396,16 @@ struct BottomChrome: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
             }
+          }
+          .padding(.vertical, 6)
+          .background(GeometryReader { geo in
+              Color.clear
+                  .onAppear { suggestionsContentHeight = geo.size.height }
+                  .onChange(of: geo.size.height) { _, h in suggestionsContentHeight = h }
+          })
         }
-        .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
+        .frame(height: min(suggestionsContentHeight, 320))
         .glassEffect(.regular.tint(glassTint), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .glassEffectID("suggestions", in: namespace)
         .glassEffectTransition(.materialize)
@@ -519,11 +539,13 @@ struct BottomChrome: View {
     }
 
     private var menuPanel: some View {
+      ScrollView(showsIndicators: false) {
         VStack(spacing: 14) {
             // 頁面資訊列
             HStack(spacing: 12) {
                 if let url = tab.currentURL {
-                    FaviconView(urlString: url.absoluteString, size: 40, cornerRadius: 12)
+                    FaviconView(urlString: url.absoluteString, size: 40, cornerRadius: 12,
+                                allowRemote: !tab.isPrivate)
                 } else {
                     Image(systemName: tab.isPrivate ? "eye.slash.fill" : "sparkles")
                         .font(.system(size: 18, weight: .semibold))
@@ -571,6 +593,7 @@ struct BottomChrome: View {
                             Text(item.title)
                                 .font(.caption)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                                 .foregroundStyle(Color.primary)
                         }
                         .frame(maxWidth: .infinity)
@@ -587,7 +610,14 @@ struct BottomChrome: View {
             }
         }
         .padding(16)
+        .background(GeometryReader { geo in
+            Color.clear
+                .onAppear { menuContentHeight = geo.size.height }
+                .onChange(of: geo.size.height) { _, h in menuContentHeight = h }
+        })
+      }
         .frame(maxWidth: .infinity)
+        .frame(height: min(menuContentHeight, 520))
         .glassEffect(.regular.tint(glassTint), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
         .glassEffectID("address", in: namespace)
         .glassEffectTransition(.matchedGeometry)
@@ -618,6 +648,8 @@ struct BottomChrome: View {
                     store.showOverview = false
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    // 期間使用者若重開總覽/選單，就不要把搜尋疊上去
+                    guard !store.showOverview, !store.showMenu else { return }
                     openSearch()
                 }
             } label: {

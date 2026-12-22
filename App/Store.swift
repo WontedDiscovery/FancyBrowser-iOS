@@ -109,10 +109,16 @@ final class BrowserStore: ObservableObject {
     @Published var favorites: [Favorite] = []
     @Published var history: [HistoryEntry] = []
 
-    // UI 狀態
-    @Published var showOverview = false
-    @Published var showSearch = false
-    @Published var showMenu = false
+    // UI 狀態（互斥：開啟任一層自動關閉其他層，避免旗標疊加後「復活」）
+    @Published var showOverview = false {
+        didSet { if showOverview { showSearch = false; showMenu = false } }
+    }
+    @Published var showSearch = false {
+        didSet { if showSearch { showMenu = false; showOverview = false } }
+    }
+    @Published var showMenu = false {
+        didSet { if showMenu { showSearch = false; showOverview = false } }
+    }
     @Published var barMini = false
     @Published var toast: ToastMessage?
     @Published var activeSheet: ActiveSheet?
@@ -121,7 +127,7 @@ final class BrowserStore: ObservableObject {
     @Published var newTabZoomID: UUID?
 
     private var toastWorkItem: DispatchWorkItem?
-    private var lastScrollOffset: CGFloat = 0
+    private var lastScrollOffset: CGFloat?
     private var lastScrollTime: Date = Date()
 
     init() {
@@ -216,6 +222,7 @@ final class BrowserStore: ObservableObject {
         guard tab.id != selectedID else { return }
         selectedID = tab.id
         barMini = false
+        lastScrollOffset = nil
         Haptics.select()
     }
 
@@ -252,6 +259,8 @@ final class BrowserStore: ObservableObject {
     }
 
     func suggestions(for query: String) -> [Suggestion] {
+        // 私密模式不顯示歷史/最愛建議（避免肩窺與 favicon 外送）
+        guard !isPrivateMode else { return [] }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var seen = Set<String>()
         var result: [Suggestion] = []
@@ -334,23 +343,26 @@ final class BrowserStore: ObservableObject {
     // MARK: 捲動縮小底部列
 
     private func handleScroll(tabID: UUID, offset: CGFloat) {
-        guard tabID == selectedID, !showOverview, !showSearch, !showMenu else { return }
+        guard tabID == selectedID else { return }
         let now = Date()
-        let delta = offset - lastScrollOffset
+        // 先更新基準值再判斷：搜尋/選單/總覽期間也追蹤，
+        // 關閉後第一個事件不會對著舊值算出速度尖峰
+        let delta = lastScrollOffset.map { offset - $0 } ?? 0
         let dt = max(now.timeIntervalSince(lastScrollTime), 0.001)
         let velocity = delta / CGFloat(dt)
         lastScrollOffset = offset
         lastScrollTime = now
+        guard !showOverview, !showSearch, !showMenu else { return }
 
         if offset < 30 {
             if barMini {
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { barMini = false }
+                withAnimation(Anim.morphFast) { barMini = false }
             }
         } else if offset > 140, velocity > 60, !barMini, !selectedTab.isStartPage {
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { barMini = true }
+            withAnimation(Anim.morphFast) { barMini = true }
         } else if velocity < -500, barMini {
             // 快速往回捲，展開完整列
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { barMini = false }
+            withAnimation(Anim.morphFast) { barMini = false }
         }
     }
 

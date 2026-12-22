@@ -16,11 +16,14 @@ struct TabOverviewView: View {
     var onSelect: (BrowserTab) -> Void
 
     @State private var appeared = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var isDark: Bool { store.isPrivateMode || colorScheme == .dark }
 
     var body: some View {
         ZStack {
-            // 背景：依私密模式 morph 色調
-            (store.isPrivateMode
+            // 背景：依私密模式/深色模式 morph 色調
+            (isDark
                 ? Color(red: 0.05, green: 0.04, blue: 0.13)
                 : Color(red: 0.90, green: 0.92, blue: 0.97))
                 .ignoresSafeArea()
@@ -33,12 +36,12 @@ struct TabOverviewView: View {
                 VStack(spacing: 18) {
                     Text(store.isPrivateMode ? "私密分頁" : "分頁")
                         .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .foregroundStyle(store.isPrivateMode ? Color.white : Color.primary)
+                        .foregroundStyle(isDark ? Color.white : Color.primary)
                         .padding(.top, 58)
                         .staggerIn(index: 0, appeared: appeared)
 
-                    let columns = [GridItem(.flexible(), spacing: 16),
-                                   GridItem(.flexible(), spacing: 16)]
+                    // iPhone 兩欄、iPad/橫向自動多欄
+                    let columns = [GridItem(.adaptive(minimum: 160, maximum: 220), spacing: 16)]
                     LazyVGrid(columns: columns, spacing: 18) {
                         ForEach(Array(store.tabs.enumerated()), id: \.element.id) { index, tab in
                             TabCardView(
@@ -81,7 +84,8 @@ struct TabCardView: View {
             // 標題列
             HStack(spacing: 7) {
                 if let url = tab.currentURL {
-                    FaviconView(urlString: url.absoluteString, size: 20, cornerRadius: 6)
+                    FaviconView(urlString: url.absoluteString, size: 20, cornerRadius: 6,
+                                allowRemote: !tab.isPrivate)
                 } else {
                     Image(systemName: tab.isPrivate ? "eye.slash.fill" : "sparkles")
                         .font(.system(size: 12, weight: .semibold))
@@ -114,7 +118,7 @@ struct TabCardView: View {
                         .resizable()
                         .scaledToFill()
                 } else {
-                    AuroraBackground(isPrivate: tab.isPrivate)
+                    AuroraBackground(isPrivate: tab.isPrivate, animated: false)
                     VStack(spacing: 8) {
                         Image(systemName: tab.isPrivate ? "eye.slash.fill" : "sparkles")
                             .font(.system(size: 30, weight: .semibold))
@@ -161,6 +165,8 @@ struct TabCardView: View {
             }
         }
         .opacity(isHiddenForFlight ? 0 : 1)
+        // 飛行中隱藏的卡片不可點/拖
+        .allowsHitTesting(!isHiddenForFlight)
         .offset(dragOffset)
         .rotationEffect(.degrees(Double(dragOffset.width) / 22))
         .scaleEffect(isFlyingOut ? 0.85 : 1)
