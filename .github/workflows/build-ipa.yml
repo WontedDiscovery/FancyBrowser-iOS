@@ -243,6 +243,7 @@ jobs:
           shoot screenshot-tabs-dark.png 10 -tabs
           shoot screenshot-tabsclose-dark.png 9 -tabsclose
           shoot screenshot-youtube-dark.png 12 -youtube
+          shoot screenshot-fixedtest-dark.png 7 -fixedtest
           xcrun simctl ui "$UDID" appearance light || true
           ls -lh screenshot-*.png 2>/dev/null || echo "::warning::no screenshots produced"
           exit "$STATUS"

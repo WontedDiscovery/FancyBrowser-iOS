@@ -592,6 +592,18 @@ struct ContentView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 store.activeSheet = .privacy
             }
+        } else if args.contains("-fixedtest") {
+            // 驗證網站 fixed 底部欄完整坐在工具列上方
+            let tab = store.selectedTab
+            tab.isStartPage = false
+            tab.webView.loadHTMLString("""
+            <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+            <style>body{margin:0;font-family:-apple-system;background:#111;color:#fff}
+            .nav{position:fixed;left:0;right:0;bottom:0;height:56px;background:#c00;color:#fff;
+            display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700}
+            .sp{height:160vh;padding:80px 24px}</style></head>
+            <body><div class="sp">Fixed bottom bar test</div><div class="nav">SITE BOTTOM NAV</div></body></html>
+            """, baseURL: nil)
         } else if args.contains("-youtube") {
             // 驗證網站 fixed 底部導航欄坐在工具列上方不被蓋住
             store.selectedTab.load(URL(string: "https://m.youtube.com")!)
