@@ -10,12 +10,6 @@ struct StartPageView: View {
 
     @State private var appeared = false
 
-    private var topMaskColor: Color {
-        tab.isPrivate
-            ? Color(red: 0.11, green: 0.11, blue: 0.12)
-            : Color(uiColor: .systemBackground)
-    }
-
     var body: some View {
         ZStack {
             AuroraBackground(isPrivate: tab.isPrivate, theme: store.settings.theme)
@@ -53,16 +47,7 @@ struct StartPageView: View {
                 .padding(.horizontal, 22)
                 .padding(.top, topInset + 18)
             }
-            // 捲動時內容在狀態列底下淡出，不與時間/動態島重疊
-            VStack(spacing: 0) {
-                LinearGradient(
-                    colors: [topMaskColor.opacity(0.96), topMaskColor.opacity(0)],
-                    startPoint: .top, endPoint: .bottom)
-                    .frame(height: topInset + 30)
-                Spacer()
-            }
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
+            // 捲動遮罩由 ContentView 全域 topScrollEdgeMask 統一處理
         }
         .onAppear {
             appeared = false

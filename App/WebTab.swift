@@ -384,12 +384,29 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
 
 struct WebTabView: UIViewRepresentable {
     let tab: BrowserTab
+    /// 狀態列/動態島高度：網頁內容起始位置避開，捲動時由頂部遮罩處理
+    var topInset: CGFloat = 0
 
     func makeUIView(context: Context) -> WKWebView {
-        tab.webView
+        applyTopInset(to: tab.webView)
+        return tab.webView
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        applyTopInset(to: uiView)
+    }
+
+    private func applyTopInset(to webView: WKWebView) {
+        let scrollView = webView.scrollView
+        let oldTop = scrollView.contentInset.top
+        guard abs(oldTop - topInset) > 0.5 else { return }
+        let wasAtTop = scrollView.contentOffset.y <= -oldTop + 1
+        scrollView.contentInset.top = topInset
+        scrollView.verticalScrollIndicatorInsets.top = topInset
+        if wasAtTop {
+            scrollView.contentOffset.y = -topInset
+        }
+    }
 }
 
 

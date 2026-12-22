@@ -32,6 +32,11 @@ struct ContentView: View {
                 pages(width: geo.size.width, topInset: geo.safeAreaInsets.top)
                     .ignoresSafeArea()
 
+                // Safari 式頂部 scroll edge 遮罩：捲動內容進到狀態列區域時
+                // 模糊淡出，時間/訊號/電量永遠清晰，不與網頁文字重疊。
+                topScrollEdgeMask(topInset: geo.safeAreaInsets.top)
+                    .zIndex(1)
+
                 if store.showOverview {
                     TabOverviewView(
                         store: store,
@@ -226,6 +231,33 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    private func topScrollEdgeMask(topInset: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                LinearGradient(
+                    colors: [(store.isPrivateMode
+                        ? Color(red: 0.11, green: 0.11, blue: 0.12)
+                        : Color(uiColor: .systemBackground)).opacity(0.55),
+                             Color.clear],
+                    startPoint: .top, endPoint: .bottom)
+            }
+            .frame(height: topInset + 42)
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.55),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: .top, endPoint: .bottom))
+            Spacer()
+        }
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
     }
 
     // MARK: - Toast
@@ -505,6 +537,8 @@ struct ContentView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 store.activeSheet = .privacy
             }
+        } else if args.contains("-web") {
+            store.selectedTab.load(URL(string: "https://example.com")!)
         }
         // -start：預設起始頁，不做任何事
     }
@@ -536,7 +570,7 @@ struct PageContainer: View {
             if tab.isStartPage {
                 StartPageView(store: store, tab: tab, topInset: topInset, onSearchTap: onSearchTap)
             } else {
-                WebTabView(tab: tab)
+                WebTabView(tab: tab, topInset: topInset)
                     .background(Color(uiColor: .systemBackground))
             }
         }
