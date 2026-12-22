@@ -1,5 +1,7 @@
 # 流光瀏覽器（FancyBrowser-iOS）
 
+[![Build unsigned IPA](https://github.com/WontedDiscovery/FancyBrowser-iOS/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/WontedDiscovery/FancyBrowser-iOS/actions/workflows/build-ipa.yml)
+
 原生 iOS 26 瀏覽器，SwiftUI + WKWebView，主打 Liquid Glass 形變過渡動畫。
 顯示名「流光瀏覽器」，bundle id `com.wonteddiscovery.fancybrowser`，繁體中文介面。
 
