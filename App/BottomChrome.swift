@@ -270,29 +270,32 @@ struct BottomChrome: View {
                     store.barMini = false
                 }
             } label: {
-                HStack(spacing: 6) {
+                // 視覺小一號（高 30／寬上限 168／字 12），透明 padding 把觸控區補到 44pt 高
+                HStack(spacing: 4) {
                     if tab.isPrivate {
                         Image(systemName: "eye.slash.fill")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(Color.purple)
                     }
                     Text(tab.displayDomain)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                .padding(.horizontal, 18)
-                .frame(height: 40)
-                .frame(maxWidth: 230)
-                .contentShape(Capsule())
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .frame(maxWidth: 168)
+                .glassEffect(.regular.tint(glassTint).interactive(), in: Capsule())
+                .glassEffectID("address", in: namespace)
+                .glassEffectTransition(.matchedGeometry)
+                .overlay {
+                    ShimmerProgress(progress: tab.progress, isLoading: tab.isLoading)
+                }
+                .padding(.top, 14)
+                .padding(.horizontal, 8)
+                .contentShape(Rectangle())
             }
             .buttonStyle(PressableStyle())
-            .glassEffect(.regular.tint(glassTint).interactive(), in: Capsule())
-            .glassEffectID("address", in: namespace)
-            .glassEffectTransition(.matchedGeometry)
-            .overlay {
-                ShimmerProgress(progress: tab.progress, isLoading: tab.isLoading)
-            }
             Spacer()
         }
     }

@@ -219,11 +219,11 @@ struct ContentView: View {
 
     // MARK: - 頁面層（切換時橫向滑動＋視差＋微縮放）
 
-    /// 底部列總佔高（不含裝置 safe area）：一般列 52+6+8、迷你膠囊 40+6+8。
+    /// 底部列總佔高（不含裝置 safe area）：一般列 52+6+8、迷你膠囊 30+6+8。
     /// 一般網站當 contentInset.bottom、網站自帶底部欄時當 frame 內縮量。
     /// 搜尋/選單/總覽是暫時覆蓋層，維持一般列高度避免網頁跳版。
     private var bottomAdditionalInset: CGFloat {
-        (store.barMini && !store.showOverview && !store.showSearch && !store.showMenu) ? 54 : 66
+        (store.barMini && !store.showOverview && !store.showSearch && !store.showMenu) ? 44 : 66
     }
 
     private func pages(width: CGFloat, topInset: CGFloat, bottomSafe: CGFloat) -> some View {
