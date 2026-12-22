@@ -978,6 +978,9 @@ final class TopBlurUIView: UIVisualEffectView {
         backdropLayer.filters = [filter]
         variableBlurFilter = filter
         layer.mask = nil
+        // 隱藏 material tint subview，只留 backdrop blur，
+        // 否則 tint 會把文字洗淡（run #31 深色灰帶證實）。
+        for subview in subviews.dropFirst() { subview.isHidden = true }
     }
 
     override func layoutSubviews() {
@@ -990,14 +993,16 @@ final class TopBlurUIView: UIVisualEffectView {
         lastMaskSize = bounds.size
         let renderer = UIGraphicsImageRenderer(size: bounds.size)
         let image = renderer.image { context in
+            // filter 以 CGImage 底邊為原點讀 mask，漸層要上下
+            // 反著畫：圖片底邊 alpha 1 = 畫面頂部最糊。
             let colors = [
-                UIColor.black.withAlphaComponent(1).cgColor,
+                UIColor.black.withAlphaComponent(0).cgColor,
                 UIColor.black.withAlphaComponent(0.85).cgColor,
-                UIColor.black.withAlphaComponent(0).cgColor
+                UIColor.black.withAlphaComponent(1).cgColor
             ] as CFArray
             guard let gradient = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                colors: colors, locations: [0, 0.55, 1]) else { return }
+                colors: colors, locations: [0, 0.45, 1]) else { return }
             context.cgContext.drawLinearGradient(
                 gradient,
                 start: CGPoint(x: 0, y: 0),
