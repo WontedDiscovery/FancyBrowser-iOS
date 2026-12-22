@@ -4,9 +4,17 @@ import SwiftUI
 struct StartPageView: View {
     @ObservedObject var store: BrowserStore
     let tab: BrowserTab
+    /// 狀態列/動態島高度（父層 ignoresSafeArea，需由 ContentView 傳入）
+    var topInset: CGFloat = 0
     var onSearchTap: () -> Void
 
     @State private var appeared = false
+
+    private var topMaskColor: Color {
+        tab.isPrivate
+            ? Color(red: 0.11, green: 0.11, blue: 0.12)
+            : Color(uiColor: .systemBackground)
+    }
 
     var body: some View {
         ZStack {
@@ -43,8 +51,18 @@ struct StartPageView: View {
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 22)
-                .padding(.top, 64)
+                .padding(.top, topInset + 18)
             }
+            // 捲動時內容在狀態列底下淡出，不與時間/動態島重疊
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [topMaskColor.opacity(0.96), topMaskColor.opacity(0)],
+                    startPoint: .top, endPoint: .bottom)
+                    .frame(height: topInset + 30)
+                Spacer()
+            }
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
         }
         .onAppear {
             appeared = false

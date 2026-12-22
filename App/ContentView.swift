@@ -29,7 +29,7 @@ struct ContentView: View {
                     .ignoresSafeArea()
                     .animation(.easeInOut(duration: 0.6), value: store.isPrivateMode)
 
-                pages(width: geo.size.width)
+                pages(width: geo.size.width, topInset: geo.safeAreaInsets.top)
                     .ignoresSafeArea()
 
                 if store.showOverview {
@@ -119,7 +119,10 @@ struct ContentView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity)
                                 .combined(with: .scale(scale: 0.85)))
                     }
-                    GlassEffectContainer(spacing: 26) {
+                    // container spacing 必須小於元件實際間距（16），
+                    // 否則靜止時相鄰玻璃會融合黏連（Apple 文件明載）。
+                    // 12 仍保留形變時靠近融合的 gooey 感。
+                    GlassEffectContainer(spacing: 12) {
                         // iPad/寬版面：底部列置中限寬，不拉滿整屏
                         BottomChrome(
                             store: store,
@@ -199,12 +202,13 @@ struct ContentView: View {
 
     // MARK: - 頁面層（切換時橫向滑動＋視差＋微縮放）
 
-    private func pages(width: CGFloat) -> some View {
+    private func pages(width: CGFloat, topInset: CGFloat) -> some View {
         ZStack {
             ForEach(Array(store.tabs.enumerated()), id: \.element.id) { index, tab in
                 let distance = index - store.selectedIndex
                 if abs(distance) <= 1 {
-                    PageContainer(store: store, tab: tab, isNewTab: store.newTabZoomID == tab.id) {
+                    PageContainer(store: store, tab: tab, isNewTab: store.newTabZoomID == tab.id,
+                                  topInset: topInset) {
                         store.searchText = tab.currentURL?.absoluteString ?? ""
                         withAnimation(.spring(response: 0.52, dampingFraction: 0.78)) {
                             store.showSearch = true
@@ -511,15 +515,18 @@ struct PageContainer: View {
     @ObservedObject var store: BrowserStore
     @ObservedObject var tab: BrowserTab
     let isNewTab: Bool
+    var topInset: CGFloat = 0
     var onSearchTap: () -> Void
 
     @State private var entered: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(store: BrowserStore, tab: BrowserTab, isNewTab: Bool, onSearchTap: @escaping () -> Void) {
+    init(store: BrowserStore, tab: BrowserTab, isNewTab: Bool, topInset: CGFloat = 0,
+         onSearchTap: @escaping () -> Void) {
         _store = ObservedObject(wrappedValue: store)
         _tab = ObservedObject(wrappedValue: tab)
         self.isNewTab = isNewTab
+        self.topInset = topInset
         self.onSearchTap = onSearchTap
         _entered = State(initialValue: !isNewTab)
     }
@@ -527,7 +534,7 @@ struct PageContainer: View {
     var body: some View {
         Group {
             if tab.isStartPage {
-                StartPageView(store: store, tab: tab, onSearchTap: onSearchTap)
+                StartPageView(store: store, tab: tab, topInset: topInset, onSearchTap: onSearchTap)
             } else {
                 WebTabView(tab: tab)
                     .background(Color(uiColor: .systemBackground))

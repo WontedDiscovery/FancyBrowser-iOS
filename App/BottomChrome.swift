@@ -28,7 +28,8 @@ struct BottomChrome: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
+        // 面板與底部列間距 16 > container spacing 12，靜止不融合
+        VStack(spacing: 16) {
             if store.showSearch {
                 suggestionsPanel
                 searchRow
@@ -84,7 +85,8 @@ struct BottomChrome: View {
     // MARK: - 一般列：左圓形上一頁 / 中膠囊 / 右圓形分頁
 
     private func circleRow(capsuleVisible: Bool) -> some View {
-        HStack(spacing: 12) {
+        // 三元件間距 16 > container spacing 12，像 Safari 一樣分開不黏連
+        HStack(spacing: 16) {
             backButton
             if capsuleVisible {
                 addressCapsule
@@ -341,15 +343,20 @@ struct BottomChrome: View {
                 }
             }
             .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
             .frame(height: 54)
             .glassEffect(.regular.tint(glassTint).interactive(), in: Capsule())
             .glassEffectID("address", in: namespace)
             .glassEffectTransition(.matchedGeometry)
+            .layoutPriority(1)
 
             Button("取消") {
                 closeSearch()
             }
             .font(.system(size: 16, weight: .medium))
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
             .buttonStyle(PressableStyle())
             .transition(.move(edge: .trailing).combined(with: .opacity))
         }
@@ -744,7 +751,7 @@ struct BottomChrome: View {
     // MARK: - 分頁總覽工具列（＋ / 搜尋・分頁數 / 完成，玻璃形變）
 
     private var overviewToolbar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 16) {
             Button {
                 withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
                     _ = store.newTab(isPrivate: store.isPrivateMode)
