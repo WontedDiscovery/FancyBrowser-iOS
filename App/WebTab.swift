@@ -2,6 +2,27 @@ import SwiftUI
 import UIKit
 import WebKit
 
+/// WKWebView 子類別：把底部玻璃列高度計入網頁 safe area。
+/// WebKit 由 view 的 safeAreaInsets 推導 CSS env(safe-area-inset-*)，
+/// 網站自己的 fixed 底部導航欄（如 m.youtube.com）因此自動坐在
+/// 我們的工具列上方，像 Safari 一樣不被蓋住。
+final class FancyWebView: WKWebView {
+    /// 工具列額外佔用的底部高度（不含裝置 home indicator 區）
+    var additionalBottomSafeInset: CGFloat = 66 {
+        didSet {
+            guard abs(oldValue - additionalBottomSafeInset) > 0.5 else { return }
+            setNeedsLayout()
+            invalidateIntrinsicContentSize()
+        }
+    }
+
+    override var safeAreaInsets: UIEdgeInsets {
+        var insets = super.safeAreaInsets
+        insets.bottom += additionalBottomSafeInset
+        return insets
+    }
+}
+
 /// 一個分頁 = 一個獨立 WKWebView，狀態完整保留。
 /// 私密分頁使用 nonPersistent data store，不留歷史與 Cookie。
 final class BrowserTab: NSObject, ObservableObject, Identifiable {
@@ -51,7 +72,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         config.userContentController.addUserScript(WKUserScript(
             source: Self.consoleCaptureJS,
             injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        webView = WKWebView(frame: .zero, configuration: config)
+        webView = FancyWebView(frame: .zero, configuration: config)
         super.init()
         webView.configuration.userContentController.add(self, name: "fancyConsole")
         webView.configuration.userContentController.add(self, name: "fancyZap")
@@ -386,14 +407,29 @@ struct WebTabView: UIViewRepresentable {
     let tab: BrowserTab
     /// 狀態列/動態島高度：網頁內容起始位置避開，捲動時由頂部遮罩處理
     var topInset: CGFloat = 0
+    /// 底部玻璃列額外高度：計入網頁 safe area，網站底部欄不被蓋住
+    var bottomAdditionalInset: CGFloat = 66
 
     func makeUIView(context: Context) -> WKWebView {
-        applyTopInset(to: tab.webView)
+        applyInsets(to: tab.webView)
         return tab.webView
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        applyTopInset(to: uiView)
+        applyInsets(to: uiView)
+    }
+
+    private func applyInsets(to webView: WKWebView) {
+        (webView as? FancyWebView)?.additionalBottomSafeInset = bottomAdditionalInset
+        // contentInset 與 safe area 分清：safe area 給網站 fixed 欄定位，
+        // contentInset 只負責讓一般內容捲到底時完整露出在工具列上方，
+        // 不額外留大片空白（= 總 safe bottom - 8 間距）。
+        let bottom = max(0, webView.safeAreaInsets.bottom - 8)
+        if abs(webView.scrollView.contentInset.bottom - bottom) > 0.5 {
+            webView.scrollView.contentInset.bottom = bottom
+            webView.scrollView.verticalScrollIndicatorInsets.bottom = bottom
+        }
+        applyTopInset(to: webView)
     }
 
     private func applyTopInset(to webView: WKWebView) {

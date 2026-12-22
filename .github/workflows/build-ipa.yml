@@ -120,7 +120,7 @@ jobs:
       - name: Publish IPA to GitHub Release
         run: |
           set -euo pipefail
-          NOTES=$(printf '%s\n\n%s' '流光瀏覽器 2.0.2 — 修復實機影片回報：分頁總覽進出不再疊影破圖（不透明背景、快照精準落入卡片預覽並交叉淡出、底層頁面隱藏）、分頁卡叉叉按了沒反應（手勢重構、44pt 觸控區、關最後一分頁回起始頁）、網頁頂部與狀態列間距加大並加強模糊遮罩。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
+          NOTES=$(printf '%s\n\n%s' '流光瀏覽器 2.0.2 — 修復實機影片回報：分頁總覽進出不再疊影破圖（不透明背景、快照精準落入卡片預覽並交叉淡出、底層頁面隱藏）、分頁卡叉叉按了沒反應（手勢重構、44pt 觸控區、關最後一分頁回起始頁）、頂部模糊遮罩只覆蓋狀態列不蓋網頁、網站底部導航欄不再被工具列蓋住（safe area 計入工具列高度）。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa --clobber
             gh release edit "$RELEASE_TAG" --notes "$NOTES"
@@ -242,6 +242,7 @@ jobs:
           xcrun simctl ui "$UDID" appearance dark || true
           shoot screenshot-tabs-dark.png 10 -tabs
           shoot screenshot-tabsclose-dark.png 9 -tabsclose
+          shoot screenshot-youtube-dark.png 12 -youtube
           xcrun simctl ui "$UDID" appearance light || true
           ls -lh screenshot-*.png 2>/dev/null || echo "::warning::no screenshots produced"
           exit "$STATUS"

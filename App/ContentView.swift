@@ -219,13 +219,20 @@ struct ContentView: View {
 
     // MARK: - 頁面層（切換時橫向滑動＋視差＋微縮放）
 
+    /// 底部列額外 safe area：一般列 52+6+8、迷你膠囊 40+6+8。
+    /// 搜尋/選單/總覽是暫時覆蓋層，維持一般列高度避免網頁跳版。
+    private var bottomAdditionalInset: CGFloat {
+        (store.barMini && !store.showOverview && !store.showSearch && !store.showMenu) ? 54 : 66
+    }
+
     private func pages(width: CGFloat, topInset: CGFloat) -> some View {
         ZStack {
             ForEach(Array(store.tabs.enumerated()), id: \.element.id) { index, tab in
                 let distance = index - store.selectedIndex
                 if abs(distance) <= 1 {
                     PageContainer(store: store, tab: tab, isNewTab: store.newTabZoomID == tab.id,
-                                  topInset: topInset) {
+                                  topInset: topInset,
+                                  bottomAdditionalInset: bottomAdditionalInset) {
                         store.searchText = tab.currentURL?.absoluteString ?? ""
                         withAnimation(.spring(response: 0.52, dampingFraction: 0.78)) {
                             store.showSearch = true
@@ -253,16 +260,16 @@ struct ContentView: View {
                 LinearGradient(
                     colors: [(store.isPrivateMode
                         ? Color(red: 0.11, green: 0.11, blue: 0.12)
-                        : Color(uiColor: .systemBackground)).opacity(0.78),
+                        : Color(uiColor: .systemBackground)).opacity(0.45),
                              Color.clear],
                     startPoint: .top, endPoint: .bottom)
             }
-            .frame(height: topInset + 58)
+            .frame(height: topInset)
             .mask(
                 LinearGradient(
                     stops: [
                         .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.55),
+                        .init(color: .black, location: 0.45),
                         .init(color: .clear, location: 1)
                     ],
                     startPoint: .top, endPoint: .bottom))
@@ -585,6 +592,9 @@ struct ContentView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 store.activeSheet = .privacy
             }
+        } else if args.contains("-youtube") {
+            // 驗證網站 fixed 底部導航欄坐在工具列上方不被蓋住
+            store.selectedTab.load(URL(string: "https://m.youtube.com")!)
         } else if args.contains("-web") {
             store.selectedTab.load(URL(string: "https://example.com")!)
         }
@@ -598,17 +608,20 @@ struct PageContainer: View {
     @ObservedObject var tab: BrowserTab
     let isNewTab: Bool
     var topInset: CGFloat = 0
+    var bottomAdditionalInset: CGFloat = 66
     var onSearchTap: () -> Void
 
     @State private var entered: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(store: BrowserStore, tab: BrowserTab, isNewTab: Bool, topInset: CGFloat = 0,
+         bottomAdditionalInset: CGFloat = 66,
          onSearchTap: @escaping () -> Void) {
         _store = ObservedObject(wrappedValue: store)
         _tab = ObservedObject(wrappedValue: tab)
         self.isNewTab = isNewTab
         self.topInset = topInset
+        self.bottomAdditionalInset = bottomAdditionalInset
         self.onSearchTap = onSearchTap
         _entered = State(initialValue: !isNewTab)
     }
@@ -618,7 +631,7 @@ struct PageContainer: View {
             if tab.isStartPage {
                 StartPageView(store: store, tab: tab, topInset: topInset, onSearchTap: onSearchTap)
             } else {
-                WebTabView(tab: tab, topInset: topInset + 8)
+                WebTabView(tab: tab, topInset: topInset + 8, bottomAdditionalInset: bottomAdditionalInset)
                     .background(Color(uiColor: .systemBackground))
             }
         }
