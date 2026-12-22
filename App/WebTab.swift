@@ -429,9 +429,9 @@ struct WebTabView: UIViewRepresentable {
         // 版面 viewport：contentInset.bottom = 工具列總高時，
         // 網站 fixed 底部欄完整坐在工具列上方（Safari 同理）。
         (webView as? FancyWebView)?.additionalBottomSafeInset = 0
-        if abs(webView.scrollView.contentInset.bottom - bottomAdditionalInset) > 0.5 {
-            webView.scrollView.contentInset.bottom = bottomAdditionalInset
-            webView.scrollView.verticalScrollIndicatorInsets.bottom = bottomAdditionalInset
+        if abs(webView.scrollView.contentInset.bottom) > 0.5 {
+            webView.scrollView.contentInset.bottom = 0
+            webView.scrollView.verticalScrollIndicatorInsets.bottom = 0
         }
         applyTopInset(to: webView)
     }
