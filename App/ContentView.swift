@@ -1,4 +1,5 @@
 import SwiftUI
+import LocalAuthentication
 
 struct ContentView: View {
     @StateObject private var store = BrowserStore()
@@ -13,6 +14,9 @@ struct ContentView: View {
     /// 飛行 generation：舊 timer 不得清除新一次飛行
     @State private var flyGeneration = 0
     @State private var didLaunchSetup = false
+    @State private var privateUnlocked = false
+    @State private var burstSerial = 0
+    @State private var burstPoint: CGPoint = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -68,6 +72,45 @@ struct ContentView: View {
                         .zIndex(4)
                 }
 
+                // 粒子爆發（Zap / 關閉分頁）
+                if burstSerial > 0 {
+                    ParticleBurst(origin: burstPoint)
+                        .id(burstSerial)
+                        .zIndex(6)
+                }
+
+                // Zap 選取模式提示列
+                if store.zapMode {
+                    VStack {
+                        HStack(spacing: 10) {
+                            Image(systemName: "wand.and.stars")
+                                .foregroundStyle(Color.purple)
+                            Text("點選要隱藏的元素")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Button("取消") {
+                                store.zapMode = false
+                                store.selectedTab.setZapMode(false)
+                            }
+                            .font(.subheadline.weight(.semibold))
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+                        .glassEffect(.regular.tint(Color.purple.opacity(0.25)), in: Capsule())
+                        .padding(.horizontal, 20)
+                        .padding(.top, 54)
+                        Spacer()
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(6)
+                }
+
+                // 私密分頁 Face ID 鎖
+                if store.settings.privateLock, store.isPrivateMode, !privateUnlocked {
+                    privateLockOverlay
+                        .zIndex(7)
+                }
+
                 VStack(spacing: 0) {
                     Spacer()
                     if let toast = store.toast {
@@ -112,7 +155,40 @@ struct ContentView: View {
             case .share(let url):
                 ShareSheet(url: url)
                     .presentationDetents([.medium, .large])
+            case .settings:
+                SettingsSheet(store: store)
+            case .reader:
+                ReaderSheet(tab: store.selectedTab, store: store)
+            case .privacy:
+                PrivacyReportSheet(store: store)
+            case .downloads:
+                DownloadsSheet(store: store)
+            case .readingList:
+                ReadingListSheet(store: store)
+            case .userscripts:
+                UserscriptsSheet(store: store)
+            case .zapRules:
+                ZapRulesSheet(store: store)
+            case .devTools:
+                DevToolsSheet(tab: store.selectedTab, store: store)
+            case .qrScanner:
+                QRScannerSheet { code in
+                    store.loadInput(code)
+                }
+            case .pageControls:
+                PageControlsSheet(store: store, tab: store.selectedTab)
             }
+        }
+        .background { keyboardShortcuts }
+        .onChange(of: store.particleBurst?.serial) { _, serial in
+            if let burst = store.particleBurst {
+                burstPoint = burst.point
+                burstSerial = burst.serial
+            }
+            _ = serial
+        }
+        .onChange(of: store.isPrivateMode) { _, isPrivate in
+            if !isPrivate { privateUnlocked = false }
         }
         .onAppear {
             guard !didLaunchSetup else { return }
@@ -157,6 +233,14 @@ struct ContentView: View {
             Text(toast.text)
                 .font(.subheadline.weight(.medium))
                 .lineLimit(2)
+            if toast.undoClose {
+                Button("復原") {
+                    store.toast = nil
+                    store.restoreLastClosed()
+                }
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(Color.indigo)
+            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -260,6 +344,109 @@ struct ContentView: View {
         selectFromOverview(store.selectedTab, screenSize: screenSize)
     }
 
+
+    // MARK: - 私密分頁鎖（Face ID / 密碼）
+
+    private var privateLockOverlay: some View {
+        ZStack {
+            AuroraBackground(isPrivate: true, theme: store.settings.theme)
+            VStack(spacing: 18) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 54, weight: .semibold))
+                    .foregroundStyle(Color.purple.opacity(0.9))
+                Text("私密分頁已鎖定")
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(Color.white)
+                Text(lockStatusText)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.white.opacity(0.65))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 40)
+                Button {
+                    authenticatePrivate()
+                } label: {
+                    Label("使用 Face ID / 密碼解鎖", systemImage: "faceid")
+                        .font(.headline)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 13)
+                }
+                .buttonStyle(PressableStyle())
+                .glassEffect(.regular.tint(Color.indigo.opacity(0.45)).interactive(), in: Capsule())
+                .foregroundStyle(Color.white)
+            }
+        }
+        .ignoresSafeArea()
+        .transition(.opacity)
+        .onAppear { authenticatePrivate() }
+    }
+
+    private var lockStatusText: String {
+        let context = LAContext()
+        var error: NSError?
+        if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) {
+            return "需要驗證身分才能查看私密分頁內容。"
+        }
+        return "此裝置未設定 Face ID 或密碼，無法驗證。請先在系統設定中設定密碼，或在瀏覽器設定中關閉私密鎖。"
+    }
+
+    private func authenticatePrivate() {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return }
+        context.evaluatePolicy(
+            .deviceOwnerAuthentication,
+            localizedReason: "解鎖私密分頁"
+        ) { success, _ in
+            DispatchQueue.main.async {
+                if success {
+                    withAnimation(Anim.morph) { privateUnlocked = true }
+                    Haptics.success()
+                }
+            }
+        }
+    }
+
+    // MARK: - 鍵盤快捷鍵（iPad / 外接鍵盤）
+
+    private var keyboardShortcuts: some View {
+        Group {
+            Button("") {
+                withAnimation(Anim.morph) { _ = store.newTab(isPrivate: false) }
+            }
+            .keyboardShortcut("t", modifiers: .command)
+            Button("") {
+                withAnimation(Anim.morph) { _ = store.newTab(isPrivate: true) }
+            }
+            .keyboardShortcut("p", modifiers: [.command, .shift])
+            Button("") { store.closeTab(store.selectedTab) }
+                .keyboardShortcut("w", modifiers: .command)
+            Button("") { store.restoreLastClosed() }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+            Button("") {
+                store.searchText = store.selectedTab.currentURL?.absoluteString ?? ""
+                withAnimation(Anim.morph) { store.showSearch = true }
+            }
+            .keyboardShortcut("l", modifiers: .command)
+            Button("") { store.selectedTab.reload() }
+                .keyboardShortcut("r", modifiers: .command)
+            Button("") { store.selectedTab.presentFind() }
+                .keyboardShortcut("f", modifiers: .command)
+            Button("") { store.selectedTab.goBack() }
+                .keyboardShortcut("[", modifiers: .command)
+            Button("") { store.selectedTab.goForward() }
+                .keyboardShortcut("]", modifiers: .command)
+            Button("") {
+                if let url = store.selectedTab.currentURL {
+                    store.toggleFavorite(title: store.selectedTab.displayTitle,
+                                         urlString: url.absoluteString)
+                }
+            }
+            .keyboardShortcut("d", modifiers: .command)
+        }
+        .opacity(0)
+        .allowsHitTesting(false)
+    }
+
     // MARK: - Launch arguments（模擬器截圖用狀態）
 
     private func handleLaunchArguments() {
@@ -299,6 +486,20 @@ struct ContentView: View {
         } else if args.contains("-history") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                 store.activeSheet = .history
+            }
+        } else if args.contains("-settings") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                store.activeSheet = .settings
+            }
+        } else if args.contains("-reader") {
+            store.selectedTab.load(URL(string: "https://example.com")!)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+                store.activeSheet = .reader
+            }
+        } else if args.contains("-privacy") {
+            store.selectedTab.load(URL(string: "https://example.com")!)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                store.activeSheet = .privacy
             }
         }
         // -start：預設起始頁，不做任何事

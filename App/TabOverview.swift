@@ -16,7 +16,25 @@ struct TabOverviewView: View {
     var onSelect: (BrowserTab) -> Void
 
     @State private var appeared = false
+    @State private var searchText = ""
+    @State private var selectedGroupID: UUID?
+    @State private var showNewGroup = false
+    @State private var newGroupName = ""
     @Environment(\.colorScheme) private var colorScheme
+
+    private var visibleTabs: [BrowserTab] {
+        store.tabs.filter { tab in
+            if let selectedGroupID, tab.groupID != selectedGroupID { return false }
+            let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+            if query.isEmpty { return true }
+            return tab.displayTitle.lowercased().contains(query)
+                || tab.displayDomain.lowercased().contains(query)
+        }
+    }
+
+    private var groupColors: [Color] {
+        [.indigo, .pink, .mint, .orange, .cyan, .purple]
+    }
 
     private var isDark: Bool { store.isPrivateMode || colorScheme == .dark }
 
@@ -29,7 +47,7 @@ struct TabOverviewView: View {
                 .ignoresSafeArea()
                 .animation(.easeInOut(duration: 0.55), value: store.isPrivateMode)
 
-            AuroraBackground(isPrivate: store.isPrivateMode)
+            AuroraBackground(isPrivate: store.isPrivateMode, theme: store.settings.theme)
                 .opacity(0.55)
 
             ScrollView(showsIndicators: false) {
@@ -40,10 +58,80 @@ struct TabOverviewView: View {
                         .padding(.top, 58)
                         .staggerIn(index: 0, appeared: appeared)
 
+                    // 分頁搜尋
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                        TextField("搜尋分頁", text: $searchText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
+                        if !searchText.isEmpty {
+                            Button {
+                                searchText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(PressableStyle(haptic: nil))
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 46)
+                    .glassEffect(.regular, in: Capsule())
+                    .padding(.horizontal, 18)
+                    .staggerIn(index: 1, appeared: appeared)
+
+                    // 群組篩選列
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            groupChip(title: "全部", color: .indigo, selected: selectedGroupID == nil) {
+                                withAnimation(Anim.morphFast) { selectedGroupID = nil }
+                            }
+                            ForEach(store.groups) { group in
+                                groupChip(
+                                    title: group.name,
+                                    color: groupColors[group.colorIndex % groupColors.count],
+                                    selected: selectedGroupID == group.id
+                                ) {
+                                    withAnimation(Anim.morphFast) { selectedGroupID = group.id }
+                                }
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        if selectedGroupID == group.id { selectedGroupID = nil }
+                                        store.removeGroup(group)
+                                    } label: {
+                                        Label("刪除群組", systemImage: "trash")
+                                    }
+                                }
+                            }
+                            Button {
+                                newGroupName = ""
+                                showNewGroup = true
+                            } label: {
+                                Label("新群組", systemImage: "plus")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                            }
+                            .buttonStyle(PressableStyle())
+                            .glassEffect(.regular.interactive(), in: Capsule())
+                        }
+                        .padding(.horizontal, 18)
+                    }
+                    .staggerIn(index: 2, appeared: appeared)
+
+                    if visibleTabs.isEmpty {
+                        ContentUnavailableView(
+                            "沒有符合的分頁",
+                            systemImage: "rectangle.on.rectangle.slash",
+                            description: Text("換個關鍵字或群組試試。"))
+                            .padding(.top, 40)
+                    }
+
                     // iPhone 兩欄、iPad/橫向自動多欄
                     let columns = [GridItem(.adaptive(minimum: 160, maximum: 220), spacing: 16)]
                     LazyVGrid(columns: columns, spacing: 18) {
-                        ForEach(Array(store.tabs.enumerated()), id: \.element.id) { index, tab in
+                        ForEach(Array(visibleTabs.enumerated()), id: \.element.id) { index, tab in
                             TabCardView(
                                 store: store,
                                 tab: tab,
@@ -66,6 +154,35 @@ struct TabOverviewView: View {
             // 進總覽時更新所有分頁快照
             for tab in store.tabs { tab.refreshSnapshot() }
         }
+        .alert("新增分頁群組", isPresented: $showNewGroup) {
+            TextField("群組名稱", text: $newGroupName)
+            Button("取消", role: .cancel) {}
+            Button("新增") {
+                let name = newGroupName.trimmingCharacters(in: .whitespaces)
+                guard !name.isEmpty else { return }
+                let group = store.addGroup(name: name)
+                withAnimation(Anim.morphFast) { selectedGroupID = group.id }
+            }
+        }
+    }
+
+    private func groupChip(title: String, color: Color, selected: Bool,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Circle().fill(color).frame(width: 8, height: 8)
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(selected ? Color.white : Color.primary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressableStyle())
+        .glassEffect(
+            selected ? .regular.tint(color.opacity(0.85)).interactive() : .regular.interactive(),
+            in: Capsule())
     }
 }
 
@@ -78,6 +195,7 @@ struct TabCardView: View {
 
     @State private var dragOffset: CGSize = .zero
     @State private var isFlyingOut = false
+    @State private var cardCenter: CGPoint = .zero
 
     var body: some View {
         VStack(spacing: 0) {
@@ -130,6 +248,20 @@ struct TabCardView: View {
                             .padding(.horizontal, 10)
                     }
                 }
+                if tab.pinned {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            Image(systemName: "pin.fill")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(6)
+                                .background(Color.indigo.opacity(0.85), in: Circle())
+                        }
+                        Spacer()
+                    }
+                    .padding(8)
+                }
                 if tab.isPrivate {
                     VStack {
                         HStack {
@@ -159,9 +291,14 @@ struct TabCardView: View {
         .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
         .background {
             GeometryReader { geo in
-                Color.clear.preference(
-                    key: CardFrameKey.self,
-                    value: [tab.id: geo.frame(in: .named("root"))])
+                Color.clear
+                    .preference(
+                        key: CardFrameKey.self,
+                        value: [tab.id: geo.frame(in: .named("root"))])
+                    .onAppear {
+                        let frame = geo.frame(in: .named("root"))
+                        cardCenter = CGPoint(x: frame.midX, y: frame.midY)
+                    }
             }
         }
         .opacity(isHiddenForFlight ? 0 : 1)
@@ -169,6 +306,10 @@ struct TabCardView: View {
         .allowsHitTesting(!isHiddenForFlight)
         .offset(dragOffset)
         .rotationEffect(.degrees(Double(dragOffset.width) / 22))
+        .rotation3DEffect(
+            .degrees(Double(dragOffset.width) / 14),
+            axis: (x: 0, y: 1, z: 0),
+            perspective: 0.55)
         .scaleEffect(isFlyingOut ? 0.85 : 1)
         .onTapGesture {
             guard !isFlyingOut else { return }
@@ -196,9 +337,41 @@ struct TabCardView: View {
         )
         .contextMenu {
             Button {
+                store.togglePin(tab)
+            } label: {
+                Label(tab.pinned ? "取消釘選" : "釘選分頁",
+                      systemImage: tab.pinned ? "pin.slash" : "pin")
+            }
+            Menu {
+                Button {
+                    store.moveTab(tab, toGroup: nil)
+                } label: {
+                    Label("無群組", systemImage: tab.groupID == nil ? "checkmark" : "tray")
+                }
+                ForEach(store.groups) { group in
+                    Button {
+                        store.moveTab(tab, toGroup: group.id)
+                    } label: {
+                        Label(group.name, systemImage: tab.groupID == group.id ? "checkmark" : "folder")
+                    }
+                }
+            } label: {
+                Label("移動到群組", systemImage: "folder")
+            }
+            Button {
                 store.duplicateTab(tab)
             } label: {
                 Label("複製分頁", systemImage: "plus.square.on.square")
+            }
+            Button {
+                withAnimation(Anim.morph) { store.closeOtherTabs(keeping: tab) }
+            } label: {
+                Label("關閉其他分頁", systemImage: "xmark.square")
+            }
+            Button(role: .destructive) {
+                withAnimation(Anim.morph) { store.closeAllTabs() }
+            } label: {
+                Label("關閉全部分頁", systemImage: "trash")
             }
             if let url = tab.currentURL {
                 Button {
@@ -220,6 +393,9 @@ struct TabCardView: View {
         guard !isFlyingOut else { return }
         isFlyingOut = true
         Haptics.tap(.medium)
+        if cardCenter != .zero {
+            store.triggerParticles(at: cardCenter)
+        }
         withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) {
             dragOffset = CGSize(width: direction * 520, height: -60)
         }

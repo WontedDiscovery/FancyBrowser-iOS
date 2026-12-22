@@ -19,11 +19,19 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published var snapshot: UIImage?
     /// 尚未載入任何網頁（顯示起始頁）
     @Published var isStartPage = true
+    @Published var groupID: UUID?
+    @Published var pinned = false
 
+    weak var store: BrowserStore?
     var onNewTabRequest: ((URL, Bool) -> Void)?
     var onToast: ((String, String) -> Void)?
     var onPageFinished: ((BrowserTab) -> Void)?
     var onScroll: ((UUID, CGFloat) -> Void)?
+    var onConsoleLog: ((String) -> Void)?
+    var onZapElement: ((String, CGPoint) -> Void)?
+    var onDownloadFinished: ((String, String, Int64) -> Void)?
+    private var lastDownloadPath: String?
+    private var lastDownloadName: String?
 
     private var observations: [NSKeyValueObservation] = []
 
@@ -40,8 +48,13 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        config.userContentController.addUserScript(WKUserScript(
+            source: Self.consoleCaptureJS,
+            injectionTime: .atDocumentStart, forMainFrameOnly: false))
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
+        webView.configuration.userContentController.add(self, name: "fancyConsole")
+        webView.configuration.userContentController.add(self, name: "fancyZap")
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -101,6 +114,76 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     func presentFind() {
         webView.findInteraction?.presentFindNavigator(showingReplace: false)
+    }
+
+    static let consoleCaptureJS = """
+    (function(){ if (window.__fancyConsole) return; window.__fancyConsole = true;
+      ['log','warn','error','info'].forEach(function(level){
+        var orig = console[level];
+        console[level] = function(){
+          try {
+            var parts = Array.prototype.map.call(arguments, function(a){
+              try { return typeof a === 'object' ? JSON.stringify(a) : String(a); }
+              catch(e) { return String(a); }
+            });
+            window.webkit.messageHandlers.fancyConsole.postMessage(level + ': ' + parts.join(' '));
+          } catch(e) {}
+          orig.apply(console, arguments);
+        };
+      });
+      window.addEventListener('error', function(e){
+        try { window.webkit.messageHandlers.fancyConsole.postMessage('error: ' + e.message); } catch(_){}
+      });
+    })();
+    """
+
+    /// Zap 選取模式：注入點選攔截，高亮元素並回傳 selector 與座標
+    func setZapMode(_ enabled: Bool) {
+        if enabled {
+            let js = """
+            (function(){ if (window.__fancyZap) return; window.__fancyZap = true;
+              var last = null;
+              function selectorFor(el){
+                if (el.id) return '#' + CSS.escape(el.id);
+                var parts = [];
+                var node = el;
+                while (node && node.nodeType === 1 && parts.length < 5) {
+                  var part = node.tagName.toLowerCase();
+                  if (node.className && typeof node.className === 'string') {
+                    var cls = node.className.trim().split(/\\s+/).filter(Boolean).slice(0,2);
+                    if (cls.length) part += '.' + cls.map(function(c){ return CSS.escape(c); }).join('.');
+                  }
+                  var parent = node.parentElement;
+                  if (parent) {
+                    var siblings = Array.prototype.filter.call(parent.children, function(c){ return c.tagName === node.tagName; });
+                    if (siblings.length > 1) part += ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')';
+                  }
+                  parts.unshift(part);
+                  node = node.parentElement;
+                }
+                return parts.join(' > ');
+              }
+              document.addEventListener('touchstart', function(e){
+                var el = e.target;
+                if (last) last.style.outline = '';
+                last = el;
+                el.style.outline = '3px solid #a855f7';
+              }, true);
+              document.addEventListener('click', function(e){
+                if (!window.__fancyZap) return;
+                e.preventDefault(); e.stopPropagation();
+                var el = e.target;
+                window.webkit.messageHandlers.fancyZap.postMessage({
+                  selector: selectorFor(el), x: e.clientX, y: e.clientY
+                });
+                if (last) last.style.outline = '';
+              }, true);
+            })();
+            """
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        } else {
+            webView.evaluateJavaScript("window.__fancyZap = false;", completionHandler: nil)
+        }
     }
 
     private var snapshotInFlight = false
@@ -180,10 +263,28 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
             decisionHandler(.download)
             return
         }
-        // target=_blank 等新視窗連結：開新分頁
+        // HTTPS 優先升級
+        if let url = navigationAction.request.url, url.scheme == "http",
+           let host = url.host(), host != "localhost",
+           store?.settings.httpsUpgrade == true,
+           navigationAction.targetFrame != nil {
+            var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            components?.scheme = "https"
+            if let upgraded = components?.url {
+                decisionHandler(.cancel)
+                webView.load(URLRequest(url: upgraded))
+                return
+            }
+        }
+        // target=_blank 等新視窗連結：開新分頁；JS 彈窗可阻擋
         if navigationAction.targetFrame == nil, let url = navigationAction.request.url,
            url.scheme == "http" || url.scheme == "https" {
             decisionHandler(.cancel)
+            let isUserTap = navigationAction.navigationType == .linkActivated
+            if !isUserTap, store?.settings.popupBlocking == true {
+                onToast?("已阻擋彈出視窗", "hand.raised.fill")
+                return
+            }
             onNewTabRequest?(url, isPrivate)
             return
         }
@@ -258,12 +359,20 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
             destination = folder.appendingPathComponent(name)
             counter += 1
         }
+        lastDownloadPath = destination.path
+        lastDownloadName = suggestedFilename
         completionHandler(destination)
     }
 
     func downloadDidFinish(_ download: WKDownload) {
         onToast?("下載完成，已存到「文件/Downloads」", "checkmark.circle.fill")
         Haptics.success()
+        if let path = lastDownloadPath, let name = lastDownloadName {
+            let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)??.int64Value ?? 0
+            onDownloadFinished?(name, path, size)
+        }
+        lastDownloadPath = nil
+        lastDownloadName = nil
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
@@ -281,4 +390,28 @@ struct WebTabView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+
+
+// MARK: - JS 訊息（console 攔截 / Zap 選取）
+
+extension BrowserTab: WKScriptMessageHandler {
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        switch message.name {
+        case "fancyConsole":
+            if let line = message.body as? String {
+                onConsoleLog?(line)
+            }
+        case "fancyZap":
+            if let dict = message.body as? [String: Any],
+               let selector = dict["selector"] as? String {
+                let x = (dict["x"] as? NSNumber)?.doubleValue ?? 200
+                let y = (dict["y"] as? NSNumber)?.doubleValue ?? 400
+                onZapElement?(selector, CGPoint(x: x, y: y))
+            }
+        default:
+            break
+        }
+    }
 }

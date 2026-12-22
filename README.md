@@ -2,34 +2,42 @@
 
 [![Build unsigned IPA](https://github.com/WontedDiscovery/FancyBrowser-iOS/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/WontedDiscovery/FancyBrowser-iOS/actions/workflows/build-ipa.yml)
 
-原生 iOS 26 瀏覽器，SwiftUI + WKWebView，主打 Liquid Glass 形變過渡動畫。
-顯示名「流光瀏覽器」，bundle id `com.wonteddiscovery.fancybrowser`，繁體中文介面。
+原生 iOS 26 瀏覽器，SwiftUI + WKWebView，主打 Liquid Glass 真形變過渡動畫。
+顯示名「流光瀏覽器」，bundle id `com.wonteddiscovery.fancybrowser`，繁體中文介面。版本 2.0.0。
 
 ## 功能
 
-- 多分頁（每分頁獨立 WKWebView 保留狀態）、上一頁/下一頁（長按上一頁）/重新整理/停止
-- 網址或 Google 搜尋輸入、即時建議（歷史/最愛篩選）
-- 分享、加入我的最愛、歷史紀錄、頁面內尋找（原生 find navigator）
-- 私密分頁（nonPersistent data store，不留歷史/Cookie）
-- 桌面版網站切換（customUserAgent）
-- 下載存到「文件/Downloads」，完成時 toast 提示（檔案 App 可見）
-- 起始頁我的最愛預設空白，不預填任何網站
+- 多分頁（每分頁獨立 WKWebView 保留狀態）、分頁群組、釘選、分頁搜尋、複製/關閉其他/關閉全部、最近關閉復原（toast + ⌘⇧T）
+- 網址或搜尋輸入、7 種搜尋引擎（Google/DuckDuckGo/Bing/Yahoo/Ecosia/Kagi/自訂）、引擎即時建議（失敗退回本機歷史/最愛）、貼上並前往、QR Code 掃描
+- 閱讀模式（正文萃取、護眼配色/字體/字級、中英朗讀+倍速+聲波視覺化）、閱讀列表（離線保存、未讀篩選）
+- Element Zap 隱藏干擾元素（點選隱藏、記住該站規則、粒子消散）
+- 內容封鎖（WKContentRuleList 廣告/追蹤器）、隱私報告（規則數/目前頁面追蹤器偵測/最常造訪網域）、HTTPS 優先升級、彈窗阻擋、一鍵清除網站資料
+- 私密分頁（nonPersistent data store、不留歷史/Cookie、不外送 favicon、可選 Face ID 鎖）
+- 6 套起始頁光暈主題、私密專屬色調、動態強度（極致/平衡/精簡）、尊重 Reduce Motion
+- 書籤資料夾 + JSON 匯出、歷史搜尋 + 依時間範圍清除、最常造訪統計
+- aA 頁面控制（縮放 50–300%、強制深色、頁面統計、單站 JS/內容封鎖開關）
+- 匯出 PDF / Web Archive / 列印 / 分享；下載管理 + QuickLook 預覽
+- Userscript/自訂 CSS 管理器、開發者工具（console 攔截、執行 JS、檢視原始碼）
+- 鍵盤快捷鍵 ⌘T/W/L/R/F/[/]/⇧T/⇧P/D（iPad/外接鍵盤）
+- 起始頁區塊可自訂（最愛/最常造訪/隱私報告/閱讀列表/最近關閉）；**最愛預設空白，絕不預填網站**
+- 桌面版網站切換、頁面內尋找、下載存到「文件/Downloads」
 
 ## 過渡動畫
 
 1. 地址膠囊點按 → glassEffectID morph 展開成全寬搜尋欄，背景模糊、建議逐項 stagger 彈入
-2. 分頁總覽：目前頁快照縮小成圓角卡片飛入網格，底部列形變成 ＋/搜尋・分頁數/完成；點卡片放大回全屏；卡片滑動旋轉飛出關閉、長按選單
+2. 分頁總覽：目前頁快照縮小成圓角卡片飛入網格，底部列形變成 ＋/搜尋・分頁數/完成；點卡片放大回全屏；卡片滑動 3D 透視旋轉飛出關閉 + 粒子消散
 3. 頁面選單從地址膠囊 gooey 形變展開，項目 stagger；遮罩關閉瞬間即不攔截觸控
 4. 新分頁縮放＋模糊溶解進場；切換分頁橫向滑動＋視差＋微縮放；地址列左右滑切分頁（跟手＋橡皮筋）
 5. 捲動時底部列縮成迷你膠囊，點按彈簧展開；捲回頂部自動展開
 6. 載入進度是膠囊邊緣流光 shimmer＋漸層填充，完成時收束消失
-7. 起始頁 MeshGradient 光暈緩慢流動；最愛圖示 stagger pop；所有按鈕 scale 回饋＋觸覺
-8. 私密分頁整體深色玻璃色調 morph
+7. 起始頁 MeshGradient 光暈緩慢流動（6 主題）；最愛圖示 stagger pop；所有按鈕 scale 回饋＋觸覺
+8. 私密分頁整體深色玻璃色調 morph；Zap 隱藏元素粒子爆發
+9. 全部轉場可中斷（快速連點/中途反向不卡死、不留遮罩），動態強度三段可調，Reduce Motion 自動降級短淡化
 
 ## 建置
 
 GitHub Actions（macos-26 / Xcode 26）用 swiftc 直接編譯 arm64 iOS 26，
-打包 unsigned IPA 上傳到 GitHub Release，並附模擬器四種狀態截圖
-（`-start` / `-tabs` / `-search` / `-menu` launch arguments）。
+打包 unsigned IPA 上傳到 GitHub Release，並附模擬器狀態截圖
+（`-start` / `-tabs` / `-search` / `-menu`，另支援 `-private` / `-library` / `-history` / `-settings` / `-reader` / `-privacy` launch arguments）。
 
-⚠️ IPA 未簽名，需用 AltStore / SideStore 等側載工具簽名安裝，需求 iOS 26 以上。
+IPA 未簽名，需用 AltStore / SideStore 等側載工具簽名安裝，需求 iOS 26 以上。

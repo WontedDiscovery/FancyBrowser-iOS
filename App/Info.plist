@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>2.0.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>CFBundleIconFiles</key>
@@ -72,5 +72,9 @@
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>流光瀏覽器需要相機來掃描 QR Code 並開啟連結。</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>流光瀏覽器使用 Face ID 來解鎖私密分頁。</string>
 </dict>
 </plist>

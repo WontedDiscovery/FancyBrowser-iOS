@@ -3,16 +3,101 @@ import SwiftUI
 // MARK: - 動畫 token（全專案共用同一組 spring，手感一致）
 
 enum Anim {
-    /// 主要形變：膠囊/選單/總覽/切分頁
-    static let morph = Animation.spring(response: 0.52, dampingFraction: 0.80)
+    /// 主要形變：膠囊/選單/總覽/切分頁（依動態強度設定）
+    static var morph: Animation {
+        switch MotionIntensity.current {
+        case .extreme: return .spring(response: 0.62, dampingFraction: 0.70)
+        case .balanced: return .spring(response: 0.52, dampingFraction: 0.80)
+        case .minimal: return .spring(response: 0.36, dampingFraction: 0.95)
+        }
+    }
     /// 較快的形變：迷你膠囊、toast、建議面板
-    static let morphFast = Animation.spring(response: 0.45, dampingFraction: 0.82)
+    static var morphFast: Animation {
+        switch MotionIntensity.current {
+        case .extreme: return .spring(response: 0.52, dampingFraction: 0.74)
+        case .balanced: return .spring(response: 0.45, dampingFraction: 0.82)
+        case .minimal: return .spring(response: 0.32, dampingFraction: 0.95)
+        }
+    }
     /// 按壓回饋
     static let press = Animation.spring(response: 0.28, dampingFraction: 0.55)
     /// 逐項彈入
-    static let stagger = Animation.spring(response: 0.48, dampingFraction: 0.72)
+    static var stagger: Animation {
+        switch MotionIntensity.current {
+        case .extreme: return .spring(response: 0.56, dampingFraction: 0.64)
+        case .balanced: return .spring(response: 0.48, dampingFraction: 0.72)
+        case .minimal: return .spring(response: 0.34, dampingFraction: 0.92)
+        }
+    }
     /// Reduce Motion 降級：短淡化、無過衝
     static let reduced = Animation.easeInOut(duration: 0.2)
+
+    /// 粒子數量（依動態強度）
+    static var particleCount: Int {
+        switch MotionIntensity.current {
+        case .extreme: return 42
+        case .balanced: return 26
+        case .minimal: return 10
+        }
+    }
+}
+
+// MARK: - 粒子消散特效（Zap 隱藏元素 / 關閉分頁）
+
+struct ParticleBurst: View {
+    let origin: CGPoint
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var exploded = false
+
+    private struct Particle: Identifiable {
+        let id: Int
+        let angle: Double
+        let distance: CGFloat
+        let size: CGFloat
+        let color: Color
+        let delay: Double
+    }
+
+    private var particles: [Particle] {
+        let palette: [Color] = [.cyan, .purple, .pink, .indigo, .mint]
+        return (0..<Anim.particleCount).map { i in
+            // 確定性偽隨機，避免重繪時跳動
+            let seed = Double(i) * 2.399963
+            return Particle(
+                id: i,
+                angle: seed,
+                distance: CGFloat(46 + (i * 37) % 90),
+                size: CGFloat(3 + (i * 13) % 6),
+                color: palette[i % palette.count],
+                delay: Double(i % 7) * 0.012)
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            ForEach(particles) { particle in
+                Circle()
+                    .fill(particle.color)
+                    .frame(width: particle.size, height: particle.size)
+                    .blur(radius: 0.4)
+                    .offset(
+                        x: exploded ? cos(particle.angle) * particle.distance : 0,
+                        y: exploded ? sin(particle.angle) * particle.distance - 24 : 0)
+                    .opacity(exploded ? 0 : 0.95)
+                    .scaleEffect(exploded ? 0.3 : 1)
+                    .animation(
+                        reduceMotion
+                            ? Anim.reduced
+                            : .spring(response: 0.72, dampingFraction: 0.82).delay(particle.delay),
+                        value: exploded)
+            }
+        }
+        .position(origin)
+        .allowsHitTesting(false)
+        .onAppear {
+            DispatchQueue.main.async { exploded = true }
+        }
+    }
 }
 
 // MARK: - 按壓回饋（scale + 觸覺）
@@ -115,6 +200,7 @@ struct AuroraBackground: View {
     let isPrivate: Bool
     /// 卡片預覽等非主畫面傳 false，靜態光暈不吃 CPU
     var animated: Bool = true
+    var theme: AuroraTheme = AuroraTheme.all[0]
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -149,7 +235,8 @@ struct AuroraBackground: View {
     }
 
     private var colors: [Color] {
-        if isDark {
+        if isPrivate {
+            // 私密模式專屬深紫色調（不受主題影響）
             return [
                 Color(red: 0.05, green: 0.04, blue: 0.14),
                 Color(red: 0.12, green: 0.06, blue: 0.30),
@@ -162,17 +249,8 @@ struct AuroraBackground: View {
                 Color(red: 0.04, green: 0.03, blue: 0.12)
             ]
         }
-        return [
-            Color(red: 0.62, green: 0.78, blue: 1.00),
-            Color(red: 0.78, green: 0.68, blue: 1.00),
-            Color(red: 1.00, green: 0.78, blue: 0.88),
-            Color(red: 0.55, green: 0.92, blue: 0.95),
-            Color(red: 0.85, green: 0.80, blue: 1.00),
-            Color(red: 1.00, green: 0.85, blue: 0.70),
-            Color(red: 0.70, green: 0.85, blue: 1.00),
-            Color(red: 0.92, green: 0.78, blue: 1.00),
-            Color(red: 0.65, green: 0.95, blue: 0.90)
-        ]
+        return theme.colors(isDark: colorScheme == .dark)
+
     }
 }
 

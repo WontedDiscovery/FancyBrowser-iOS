@@ -7,6 +7,38 @@ struct Favorite: Codable, Identifiable, Hashable {
     var id: UUID = UUID()
     var title: String
     var url: String
+    var folder: String = ""
+
+    enum CodingKeys: String, CodingKey { case id, title, url, folder }
+
+    init(id: UUID = UUID(), title: String, url: String, folder: String = "") {
+        self.id = id
+        self.title = title
+        self.url = url
+        self.folder = folder
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        title = try container.decode(String.self, forKey: .title)
+        url = try container.decode(String.self, forKey: .url)
+        folder = try container.decodeIfPresent(String.self, forKey: .folder) ?? ""
+    }
+}
+
+struct TabGroup: Codable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var name: String
+    var colorIndex: Int = 0
+}
+
+struct ClosedTab: Codable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var title: String
+    var url: String
+    var isPrivate: Bool
+    var date: Date = Date()
 }
 
 struct HistoryEntry: Codable, Identifiable, Hashable {
@@ -20,17 +52,38 @@ struct ToastMessage: Identifiable, Equatable {
     var id: UUID = UUID()
     var text: String
     var icon: String
+    var undoClose = false
 }
 
 enum ActiveSheet: Identifiable {
     case history
     case favorites
     case share(URL)
+    case settings
+    case reader
+    case privacy
+    case downloads
+    case readingList
+    case userscripts
+    case zapRules
+    case devTools
+    case qrScanner
+    case pageControls
     var id: String {
         switch self {
         case .history: return "history"
         case .favorites: return "favorites"
         case .share(let url): return "share-\(url.absoluteString)"
+        case .settings: return "settings"
+        case .reader: return "reader"
+        case .privacy: return "privacy"
+        case .downloads: return "downloads"
+        case .readingList: return "readingList"
+        case .userscripts: return "userscripts"
+        case .zapRules: return "zapRules"
+        case .devTools: return "devTools"
+        case .qrScanner: return "qrScanner"
+        case .pageControls: return "pageControls"
         }
     }
 }
@@ -59,7 +112,8 @@ enum Haptics {
 
 enum URLTools {
     /// 把使用者輸入轉成要載入的 URL：像網址就直接前往，否則用 Google 搜尋。
-    static func resolve(_ rawInput: String) -> URL? {
+    static func resolve(_ rawInput: String, engine: SearchEngine = .google,
+                        customTemplate: String = "") -> URL? {
         let input = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return nil }
         if let url = URL(string: input), let scheme = url.scheme?.lowercased(),
@@ -72,12 +126,7 @@ enum URLTools {
         if looksLikeHost, let url = URL(string: "https://" + input) {
             return url
         }
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = "www.google.com"
-        components.path = "/search"
-        components.queryItems = [URLQueryItem(name: "q", value: input)]
-        return components.url
+        return engine.searchURL(query: input, customTemplate: customTemplate)
     }
 
     static func isSearchQuery(_ rawInput: String) -> Bool {
@@ -104,10 +153,24 @@ enum URLTools {
 // MARK: - 瀏覽器狀態中心
 
 final class BrowserStore: ObservableObject {
+    let settings = AppSettings()
     @Published var tabs: [BrowserTab] = []
     @Published var selectedID: UUID
     @Published var favorites: [Favorite] = []
     @Published var history: [HistoryEntry] = []
+    @Published var groups: [TabGroup] = []
+    @Published var recentlyClosed: [ClosedTab] = []
+    @Published var readingList: [ReadingItem] = []
+    @Published var downloads: [DownloadRecord] = []
+    @Published var userscripts: [Userscript] = []
+    @Published var zapRules: [ZapRule] = []
+    @Published var siteSettings: [String: SiteSettings] = [:]
+    @Published var visitCounts: [String: Int] = [:]
+    @Published var consoleLogs: [String] = []
+    /// Zap 選取模式（點選頁面元素隱藏）
+    @Published var zapMode = false
+    /// 粒子爆發（origin + 序號，ContentView 監聽）
+    @Published var particleBurst: (point: CGPoint, serial: Int)?
 
     // UI 狀態（互斥：開啟任一層自動關閉其他層，避免旗標疊加後「復活」）
     @Published var showOverview = false {
@@ -151,6 +214,30 @@ final class BrowserStore: ObservableObject {
     // MARK: 分頁操作
 
     private func wire(_ tab: BrowserTab) {
+        tab.store = self
+        tab.onConsoleLog = { [weak self] line in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.consoleLogs.append(line)
+                if self.consoleLogs.count > 300 {
+                    self.consoleLogs = Array(self.consoleLogs.suffix(300))
+                }
+            }
+        }
+        tab.onZapElement = { [weak self] selector, point in
+            DispatchQueue.main.async {
+                self?.handleZap(tab: tab, selector: selector, point: point)
+            }
+        }
+        tab.onDownloadFinished = { [weak self] filename, path, size in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.downloads.insert(
+                    DownloadRecord(id: UUID(), filename: filename, path: path, date: Date(), size: size),
+                    at: 0)
+                self.savePersisted()
+            }
+        }
         tab.onNewTabRequest = { [weak self] url, isPrivate in
             self?.newTab(isPrivate: isPrivate, url: url, zoom: true)
         }
@@ -163,6 +250,7 @@ final class BrowserStore: ObservableObject {
                 self.recordHistory(title: finishedTab.displayTitle, url: url.absoluteString)
             }
             finishedTab.refreshSnapshot()
+            self.applySettings(to: finishedTab)
         }
         tab.onScroll = { [weak self] tabID, offset in
             self?.handleScroll(tabID: tabID, offset: offset)
@@ -188,8 +276,18 @@ final class BrowserStore: ObservableObject {
         return tab
     }
 
-    func closeTab(_ tab: BrowserTab) {
+    func closeTab(_ tab: BrowserTab, recordClosed: Bool = true) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        if recordClosed, let url = tab.currentURL {
+            recentlyClosed.insert(
+                ClosedTab(title: tab.displayTitle, url: url.absoluteString, isPrivate: tab.isPrivate),
+                at: 0)
+            if recentlyClosed.count > 20 {
+                recentlyClosed = Array(recentlyClosed.prefix(20))
+            }
+            savePersisted()
+            showToast("已關閉分頁", icon: "xmark.circle", undoClose: true)
+        }
         let wasSelected = tab.id == selectedID
         tabs.remove(at: index)
         if tabs.isEmpty {
@@ -235,7 +333,8 @@ final class BrowserStore: ObservableObject {
     // MARK: 載入與搜尋
 
     func loadInput(_ input: String) {
-        guard let url = URLTools.resolve(input) else { return }
+        guard let url = URLTools.resolve(input, engine: settings.engine,
+                                         customTemplate: settings.customEngineTemplate) else { return }
         selectedTab.load(url)
         barMini = false
     }
@@ -316,6 +415,9 @@ final class BrowserStore: ObservableObject {
     }
 
     func recordHistory(title: String, url: String) {
+        if let host = URL(string: url)?.host() {
+            visitCounts[host, default: 0] += 1
+        }
         if history.first?.url == url {
             history[0].title = title
             history[0].date = Date()
@@ -368,10 +470,10 @@ final class BrowserStore: ObservableObject {
 
     // MARK: Toast
 
-    func showToast(_ text: String, icon: String) {
+    func showToast(_ text: String, icon: String, undoClose: Bool = false) {
         toastWorkItem?.cancel()
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) {
-            toast = ToastMessage(text: text, icon: icon)
+        withAnimation(Anim.morphFast) {
+            toast = ToastMessage(text: text, icon: icon, undoClose: undoClose)
         }
         let work = DispatchWorkItem { [weak self] in
             withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
@@ -384,25 +486,40 @@ final class BrowserStore: ObservableObject {
 
     // MARK: 持久化
 
-    private func loadPersisted() {
+    func loadPersisted() {
         let defaults = UserDefaults.standard
-        if let data = defaults.data(forKey: "favorites.v1"),
-           let decoded = try? JSONDecoder().decode([Favorite].self, from: data) {
-            favorites = decoded
+        func load<T: Decodable>(_ type: T.Type, _ key: String) -> T? {
+            guard let data = defaults.data(forKey: key) else { return nil }
+            return try? JSONDecoder().decode(type, from: data)
         }
-        if let data = defaults.data(forKey: "history.v1"),
-           let decoded = try? JSONDecoder().decode([HistoryEntry].self, from: data) {
-            history = decoded
-        }
+        favorites = load([Favorite].self, "favorites.v1") ?? []
+        history = load([HistoryEntry].self, "history.v1") ?? []
+        groups = load([TabGroup].self, "groups.v2") ?? []
+        recentlyClosed = load([ClosedTab].self, "recentlyClosed.v2") ?? []
+        readingList = load([ReadingItem].self, "readingList.v2") ?? []
+        downloads = load([DownloadRecord].self, "downloads.v2") ?? []
+        userscripts = load([Userscript].self, "userscripts.v2") ?? []
+        zapRules = load([ZapRule].self, "zapRules.v2") ?? []
+        siteSettings = load([String: SiteSettings].self, "siteSettings.v2") ?? [:]
+        visitCounts = load([String: Int].self, "visitCounts.v2") ?? [:]
     }
 
-    private func savePersisted() {
+    func savePersisted() {
         let defaults = UserDefaults.standard
-        if let data = try? JSONEncoder().encode(favorites) {
-            defaults.set(data, forKey: "favorites.v1")
+        func save<T: Encodable>(_ value: T, _ key: String) {
+            if let data = try? JSONEncoder().encode(value) {
+                defaults.set(data, forKey: key)
+            }
         }
-        if let data = try? JSONEncoder().encode(history) {
-            defaults.set(data, forKey: "history.v1")
-        }
+        save(favorites, "favorites.v1")
+        save(history, "history.v1")
+        save(groups, "groups.v2")
+        save(recentlyClosed, "recentlyClosed.v2")
+        save(readingList, "readingList.v2")
+        save(downloads, "downloads.v2")
+        save(userscripts, "userscripts.v2")
+        save(zapRules, "zapRules.v2")
+        save(siteSettings, "siteSettings.v2")
+        save(visitCounts, "visitCounts.v2")
     }
 }

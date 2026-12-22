@@ -20,6 +20,8 @@ struct BottomChrome: View {
     /// 面板內容實測高度：面板高度 = min(內容, 上限)，橫向/鍵盤時可捲動不溢出
     @State private var suggestionsContentHeight: CGFloat = 60
     @State private var menuContentHeight: CGFloat = 200
+    @State private var remoteSuggestions: [String] = []
+    @State private var suggestTask: Task<Void, Never>?
 
     private var glassTint: Color? {
         store.isPrivateMode ? Color.indigo.opacity(0.45) : nil
@@ -66,6 +68,9 @@ struct BottomChrome: View {
                     withAnimation { menuAppeared = true }
                 }
             }
+        }
+        .onChange(of: store.searchText) { _, text in
+            fetchRemoteSuggestions(for: text)
         }
         .onChange(of: capsuleDragState) { _, value in
             if value == 0 {
@@ -384,7 +389,41 @@ struct BottomChrome: View {
                     Divider().padding(.leading, 58)
                 }
             }
-            if query.isEmpty && suggestions.isEmpty {
+            // 引擎即時建議（失敗時自動退回本機建議）
+            ForEach(Array(remoteSuggestions.enumerated()), id: \.offset) { index, text in
+                if text.lowercased() != query.lowercased() {
+                    Divider().padding(.leading, 58)
+                    suggestionRow(
+                        icon: "magnifyingglass",
+                        title: text,
+                        subtitle: nil,
+                        faviconURL: nil,
+                        index: suggestions.count + index + 1
+                    ) {
+                        store.searchText = text
+                        submitSearch()
+                    }
+                }
+            }
+            // 貼上並前往
+            if query.isEmpty, let clipboard = UIPasteboard.general.string,
+               !clipboard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                suggestionRow(
+                    icon: "doc.on.clipboard",
+                    title: "貼上並前往",
+                    subtitle: String(clipboard.prefix(60)),
+                    faviconURL: nil,
+                    index: 0
+                ) {
+                    closeSearch()
+                    store.loadInput(clipboard)
+                }
+                if !suggestions.isEmpty {
+                    Divider().padding(.leading, 58)
+                }
+            }
+            if query.isEmpty && suggestions.isEmpty
+                && (UIPasteboard.general.string ?? "").isEmpty {
                 HStack(spacing: 10) {
                     Image(systemName: "sparkles")
                         .foregroundStyle(.secondary)
@@ -410,6 +449,35 @@ struct BottomChrome: View {
         .glassEffectID("suggestions", in: namespace)
         .glassEffectTransition(.materialize)
         .animation(.spring(response: 0.45, dampingFraction: 0.82), value: store.searchText)
+    }
+
+    private func fetchRemoteSuggestions(for text: String) {
+        suggestTask?.cancel()
+        let query = text.trimmingCharacters(in: .whitespaces)
+        guard store.settings.liveSuggestions, !store.isPrivateMode,
+              query.count >= 2,
+              let url = store.settings.engine.suggestURL(query: query) else {
+            remoteSuggestions = []
+            return
+        }
+        suggestTask = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                guard !Task.isCancelled else { return }
+                // Google/DDG/Bing 格式：[query, [suggestions...]]
+                if let array = try? JSONSerialization.jsonObject(with: data) as? [Any],
+                   array.count > 1,
+                   let list = array[1] as? [String] {
+                    await MainActor.run {
+                        remoteSuggestions = Array(list.prefix(5))
+                    }
+                }
+            } catch {
+                // 失敗退回本機建議，不打擾使用者
+            }
+        }
     }
 
     private func suggestionRow(icon: String, title: String, subtitle: String?,
@@ -533,6 +601,56 @@ struct BottomChrome: View {
                 closeMenu()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     store.activeSheet = .favorites
+                }
+            },
+            MenuItem(id: "reader", title: "閱讀模式", icon: "book.fill",
+                     tint: .brown, isEnabled: hasPage) {
+                closeMenu()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    store.activeSheet = .reader
+                }
+            },
+            MenuItem(id: "zap", title: "隱藏元素", icon: "wand.and.stars",
+                     tint: .purple, isEnabled: hasPage) {
+                closeMenu()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    store.zapMode = true
+                    tab.setZapMode(true)
+                }
+            },
+            MenuItem(id: "pageControls", title: "頁面控制", icon: "textformat.size",
+                     tint: .gray, isEnabled: hasPage) {
+                closeMenu()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    store.activeSheet = .pageControls
+                }
+            },
+            MenuItem(id: "readingList", title: "閱讀列表", icon: "books.vertical.fill",
+                     tint: .mint) {
+                closeMenu()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    store.activeSheet = .readingList
+                }
+            },
+            MenuItem(id: "downloads", title: "下載管理", icon: "arrow.down.circle.fill",
+                     tint: .blue) {
+                closeMenu()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    store.activeSheet = .downloads
+                }
+            },
+            MenuItem(id: "qr", title: "掃描 QR", icon: "qrcode.viewfinder",
+                     tint: .cyan) {
+                closeMenu()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    store.activeSheet = .qrScanner
+                }
+            },
+            MenuItem(id: "settings", title: "設定", icon: "gearshape.fill",
+                     tint: .indigo) {
+                closeMenu()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    store.activeSheet = .settings
                 }
             }
         ]

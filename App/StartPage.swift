@@ -10,7 +10,7 @@ struct StartPageView: View {
 
     var body: some View {
         ZStack {
-            AuroraBackground(isPrivate: tab.isPrivate)
+            AuroraBackground(isPrivate: tab.isPrivate, theme: store.settings.theme)
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 26) {
@@ -19,7 +19,22 @@ struct StartPageView: View {
                     if tab.isPrivate {
                         privateNotice
                     }
-                    favoritesSection
+                    if store.settings.showFavoritesSection {
+                        favoritesSection
+                    }
+                    if !tab.isPrivate, store.settings.showMostVisitedSection,
+                       !store.mostVisited.isEmpty {
+                        mostVisitedSection
+                    }
+                    if store.settings.showPrivacySection {
+                        privacySection
+                    }
+                    if store.settings.showReadingSection, !store.readingList.isEmpty {
+                        readingSection
+                    }
+                    if store.settings.showRecentlyClosedSection, !store.recentlyClosed.isEmpty {
+                        recentlyClosedSection
+                    }
                     if !tab.isPrivate, !store.history.isEmpty {
                         recentSection
                     }
@@ -204,5 +219,160 @@ struct StartPageView: View {
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
         .staggerIn(index: 4, appeared: appeared)
+    }
+}
+
+// MARK: - 起始頁自訂區塊（最常造訪 / 隱私摘要 / 閱讀列表 / 最近關閉）
+
+extension StartPageView {
+    var mostVisitedSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("最常造訪")
+                .font(.headline)
+                .foregroundStyle(tab.isPrivate ? Color.white : Color.primary)
+            let columns = Array(repeating: GridItem(.flexible(), spacing: 16), count: 4)
+            LazyVGrid(columns: columns, spacing: 18) {
+                ForEach(Array(store.mostVisited.enumerated()), id: \.offset) { index, item in
+                    Button {
+                        store.openURLString(item.url)
+                    } label: {
+                        VStack(spacing: 8) {
+                            FaviconView(urlString: item.url, size: 56, cornerRadius: 16)
+                                .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
+                            Text(URLTools.displayDomain(for: item.url))
+                                .font(.caption)
+                                .lineLimit(1)
+                                .foregroundStyle(tab.isPrivate ? Color.white.opacity(0.85) : Color.primary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableStyle())
+                    .staggerIn(index: index + 3, appeared: appeared)
+                }
+            }
+        }
+    }
+
+    var privacySection: some View {
+        Button {
+            store.activeSheet = .privacy
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: store.settings.contentBlocking ? "shield.fill" : "shield.slash")
+                    .font(.title3)
+                    .foregroundStyle(store.settings.contentBlocking ? Color.green : Color.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("隱私報告")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(tab.isPrivate ? Color.white : Color.primary)
+                    Text(store.settings.contentBlocking
+                         ? "內容封鎖啟用中 · \(ContentBlocker.ruleCount) 條規則"
+                         : "內容封鎖已停用，點按查看報告")
+                        .font(.caption)
+                        .foregroundStyle(tab.isPrivate ? Color.white.opacity(0.65) : Color.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(16)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(PressableStyle())
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .staggerIn(index: 5, appeared: appeared)
+    }
+
+    var readingSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("閱讀列表")
+                    .font(.headline)
+                    .foregroundStyle(tab.isPrivate ? Color.white : Color.primary)
+                Spacer()
+                Button("全部") { store.activeSheet = .readingList }
+                    .font(.subheadline)
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(store.readingList.prefix(3).enumerated()), id: \.element.id) { index, item in
+                    Button {
+                        store.activeSheet = .readingList
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: item.isRead ? "book" : "book.fill")
+                                .foregroundStyle(item.isRead ? Color.secondary : Color.indigo)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title)
+                                    .font(.subheadline)
+                                    .lineLimit(1)
+                                    .foregroundStyle(tab.isPrivate ? Color.white : Color.primary)
+                                Text(URLTools.displayDomain(for: item.url))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            if !item.isRead {
+                                Circle().fill(Color.indigo).frame(width: 8, height: 8)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableStyle(haptic: nil))
+                    if index < min(store.readingList.count, 3) - 1 {
+                        Divider().padding(.leading, 44)
+                    }
+                }
+            }
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .staggerIn(index: 6, appeared: appeared)
+    }
+
+    var recentlyClosedSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("最近關閉")
+                .font(.headline)
+                .foregroundStyle(tab.isPrivate ? Color.white : Color.primary)
+            VStack(spacing: 0) {
+                ForEach(Array(store.recentlyClosed.prefix(3).enumerated()), id: \.element.id) { index, closed in
+                    Button {
+                        store.restoreClosed(closed)
+                    } label: {
+                        HStack(spacing: 12) {
+                            FaviconView(urlString: closed.url, size: 34, cornerRadius: 10,
+                                        allowRemote: !closed.isPrivate)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(closed.title)
+                                    .font(.subheadline)
+                                    .lineLimit(1)
+                                    .foregroundStyle(tab.isPrivate ? Color.white : Color.primary)
+                                Text(URLTools.displayDomain(for: closed.url))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableStyle(haptic: nil))
+                    if index < min(store.recentlyClosed.count, 3) - 1 {
+                        Divider().padding(.leading, 60)
+                    }
+                }
+            }
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .staggerIn(index: 7, appeared: appeared)
     }
 }
