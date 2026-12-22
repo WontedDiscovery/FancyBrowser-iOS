@@ -949,8 +949,8 @@ final class TopBlurUIView: UIVisualEffectView {
         super.init(effect: UIBlurEffect(style: .systemUltraThinMaterial))
         isUserInteractionEnabled = false
         gradientMask.colors = [
-            UIColor.black.withAlphaComponent(1).cgColor,
-            UIColor.black.withAlphaComponent(0.92).cgColor,
+            UIColor.black.withAlphaComponent(0.62).cgColor,
+            UIColor.black.withAlphaComponent(0.55).cgColor,
             UIColor.black.withAlphaComponent(0).cgColor
         ]
         gradientMask.locations = [0, 0.55, 1]
@@ -985,7 +985,6 @@ final class TopBlurUIView: UIVisualEffectView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if variableBlurFilter == nil { applyVariableBlurIfAvailable() }
         gradientMask.frame = bounds
         guard let filter = variableBlurFilter,
               bounds.width > 0, bounds.height > 0,
