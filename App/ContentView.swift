@@ -219,7 +219,8 @@ struct ContentView: View {
 
     // MARK: - 頁面層（切換時橫向滑動＋視差＋微縮放）
 
-    /// 底部列額外 safe area：一般列 52+6+8、迷你膠囊 40+6+8。
+    /// 底部列總佔高（不含裝置 safe area）：一般列 52+6+8、迷你膠囊 40+6+8。
+    /// 一般網站當 contentInset.bottom、網站自帶底部欄時當 frame 內縮量。
     /// 搜尋/選單/總覽是暫時覆蓋層，維持一般列高度避免網頁跳版。
     private var bottomAdditionalInset: CGFloat {
         (store.barMini && !store.showOverview && !store.showSearch && !store.showMenu) ? 54 : 66
@@ -604,6 +605,32 @@ struct ContentView: View {
             .sp{height:160vh;padding:80px 24px}</style></head>
             <body><div class="sp">Fixed bottom bar test<div id="info"></div></div><script>function u(){var r=document.querySelector(".nav").getBoundingClientRect();document.getElementById("info").textContent="innerH="+innerHeight+" outerH="+outerHeight+" clientH="+document.documentElement.clientHeight+" navTop="+r.top+" navBot="+r.bottom}addEventListener("resize",u);setTimeout(u,500);setTimeout(u,2000)</script><div class="nav">SITE BOTTOM NAV</div></body></html>
             """, baseURL: nil)
+        } else if args.contains("-bottomend") {
+            // 一般網站全幅＋捲到底＋迷你膠囊：最後一行完整在膠囊上方，
+            // 內容延伸到玻璃底下（無灰色保留帶）
+            let tab = store.selectedTab
+            tab.isStartPage = false
+            tab.webView.loadHTMLString("""
+            <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+            <style>body{margin:0;font-family:-apple-system;background:#123;color:#fff}
+            .row{height:56px;display:flex;align-items:center;padding:0 24px;font-size:20px}
+            .row:nth-child(odd){background:#1d4e79}.row:nth-child(even){background:#2e75b6}
+            .last{height:64px;background:#2e9e5b;display:flex;align-items:center;
+            padding:0 24px;font-size:22px;font-weight:700}</style></head>
+            <body><script>for(var i=1;i<=40;i++)document.write('<div class="row">內容列 '+i+'</div>')</script>
+            <div class="last">最後一行 LAST LINE</div></body></html>
+            """, baseURL: nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                tab.webView.evaluateJavaScript(
+                    "window.scrollTo(0, document.documentElement.scrollHeight)",
+                    completionHandler: nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    store.barMini = true
+                }
+            }
+        } else if args.contains("-google") {
+            // 一般網站全幅延伸到玻璃列底下（無灰色保留帶）
+            store.selectedTab.load(URL(string: "https://www.google.com/search?q=argon")!)
         } else if args.contains("-youtube") {
             // 驗證網站 fixed 底部導航欄坐在工具列上方不被蓋住
             store.selectedTab.load(URL(string: "https://m.youtube.com")!)
@@ -643,18 +670,22 @@ struct PageContainer: View {
             if tab.isStartPage {
                 StartPageView(store: store, tab: tab, topInset: topInset, onSearchTap: onSearchTap)
             } else {
-                // viewport 底緣停在工具列上方：網站 fixed 底部導航欄
-                // （YouTube 首頁/Shorts/個人中心）完整露出、不被玻璃列蓋住。
-                // 工具列後方鋪網頁底色，玻璃仍透出接近頁面的色調。
-                // WebView frame 本身避開狀態列與工具列：
-                // contentInset.top 會把網站 fixed 底部欄往下推，
-                // frame 內縮才是 Safari 式版面 viewport。
+                // 一般網站：WebView 全幅延伸到浮動玻璃列底下，內容透出玻璃
+                // （Safari 樣子），contentInset.bottom 讓捲到底的最後一行
+                // 完整停在工具列/迷你膠囊上方、不被壓住。
+                // 偵測到網站自帶 fixed/sticky 底部導航欄（YouTube 等）才
+                // 切換 frame 內縮保留區：網站底部欄坐在工具列上方，
+                // 工具列後方鋪網頁底色（那塊灰色只有這類網站需要）。
                 GeometryReader { geo in
                     VStack(spacing: 0) {
                         Color.clear.frame(height: topInset)
-                        WebTabView(tab: tab, topInset: 8, bottomAdditionalInset: bottomAdditionalInset)
+                        WebTabView(tab: tab, topInset: 8,
+                                   bottomAdditionalInset: tab.hasSiteBottomBar
+                                       ? 0 : bottomAdditionalInset)
                             .frame(width: geo.size.width,
-                                   height: max(0, geo.size.height - topInset - bottomAdditionalInset))
+                                   height: max(0, geo.size.height - topInset
+                                       - (tab.hasSiteBottomBar ? bottomAdditionalInset : 0)))
+                            .animation(Anim.morphFast, value: tab.hasSiteBottomBar)
                         Spacer(minLength: 0)
                     }
                 }

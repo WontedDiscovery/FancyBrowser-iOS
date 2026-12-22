@@ -41,6 +41,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// 尚未載入任何網頁（顯示起始頁）
     @Published var isStartPage = true
     @Published var underPageColor: UIColor?
+    /// 網站自帶 fixed/sticky 底部導航欄（JS 偵測）：true 時 WebView frame
+    /// 內縮保留區讓網站底部欄坐在工具列上方；false 時網頁全幅延伸到
+    /// 浮動玻璃列底下（Safari 樣子），靠 contentInset 保證捲到底完整露出。
+    @Published var hasSiteBottomBar = false
     @Published var groupID: UUID?
     @Published var pinned = false
 
@@ -73,10 +77,14 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         config.userContentController.addUserScript(WKUserScript(
             source: Self.consoleCaptureJS,
             injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        config.userContentController.addUserScript(WKUserScript(
+            source: Self.bottomBarDetectJS,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         webView = FancyWebView(frame: .zero, configuration: config)
         super.init()
         webView.configuration.userContentController.add(self, name: "fancyConsole")
         webView.configuration.userContentController.add(self, name: "fancyZap")
+        webView.configuration.userContentController.add(self, name: "fancyBottomBar")
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -156,6 +164,80 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
       window.addEventListener('error', function(e){
         try { window.webkit.messageHandlers.fancyConsole.postMessage('error: ' + e.message); } catch(_){}
       });
+    })();
+    """
+
+    /// 偵測網站自帶底部導航欄：在 viewport 底部取樣 5 個點，
+    /// 往上找祖先元素，條件收緊避免 cookie 橫幅/浮動按鈕誤觸發：
+    /// fixed/sticky、貼齊底部、全寬 ≥90%、高 36–120、
+    /// ≥3 個互動元素且橫向分布 >55% 寬（導航項目是分散的，
+    /// cookie 按鈕通常擠在一側）。連續 2 次命中才回報 true、
+    /// 3 次未命中才回報 false，避免切換抖動。
+    /// 保留區模式下 frame 內縮、innerHeight 變小，底部欄仍貼齊
+    /// 新的 viewport 底，偵測結果穩定不震盪。
+    static let bottomBarDetectJS = """
+    (function(){ if (window.__fancyBottomBar) return; window.__fancyBottomBar = true;
+      var lastSent = null, hits = 0, misses = 0;
+      function isBottomNav(el, W, H){
+        if (el === document.body || el === document.documentElement) return false;
+        var r = el.getBoundingClientRect();
+        if (r.width < W * 0.9 || r.height < 36 || r.height > 120) return false;
+        if (Math.abs(r.bottom - H) > 6 || r.left > 10) return false;
+        var cs = getComputedStyle(el);
+        if (cs.position !== 'fixed' && cs.position !== 'sticky') return false;
+        if (cs.display === 'none' || cs.visibility === 'hidden' ||
+            parseFloat(cs.opacity) < 0.1) return false;
+        var items = el.querySelectorAll('a,button,[role="button"],[role="tab"]');
+        if (items.length < 3) return false;
+        var minX = 1e9, maxX = -1e9, count = 0;
+        for (var j = 0; j < items.length; j++) {
+          var ir = items[j].getBoundingClientRect();
+          if (ir.width < 8 || ir.height < 8) continue;
+          if (ir.bottom < r.top - 4 || ir.top > r.bottom + 4) continue;
+          count++;
+          var cx = ir.left + ir.width / 2;
+          if (cx < minX) minX = cx;
+          if (cx > maxX) maxX = cx;
+        }
+        return count >= 3 && (maxX - minX) > W * 0.55;
+      }
+      function detect(){
+        var W = window.innerWidth, H = window.innerHeight, found = false;
+        var fractions = [0.08, 0.25, 0.5, 0.75, 0.92];
+        for (var i = 0; i < fractions.length && !found; i++) {
+          var stack = document.elementsFromPoint(W * fractions[i], H - 8) || [];
+          for (var k = 0; k < stack.length; k++) {
+            var node = stack[k];
+            while (node && node.nodeType === 1) {
+              if (isBottomNav(node, W, H)) { found = true; break; }
+              node = node.parentElement;
+            }
+            if (found) break;
+          }
+        }
+        if (found) { hits++; misses = 0; } else { misses++; hits = 0; }
+        var state = hits >= 2 ? true : (misses >= 3 ? false : lastSent);
+        if (state !== null && state !== lastSent) {
+          lastSent = state;
+          try {
+            window.webkit.messageHandlers.fancyBottomBar.postMessage({present: state});
+          } catch(e) {}
+        }
+      }
+      var timer = null;
+      function schedule(){
+        if (timer) return;
+        timer = setTimeout(function(){ timer = null; detect(); }, 300);
+      }
+      detect();
+      var n = 0;
+      var iv = setInterval(function(){ detect(); if (++n > 20) clearInterval(iv); }, 700);
+      try {
+        new MutationObserver(schedule).observe(document.documentElement,
+          {childList: true, subtree: true});
+      } catch(e) {}
+      window.addEventListener('resize', schedule);
+      window.addEventListener('scroll', schedule, {passive: true});
     })();
     """
 
@@ -336,6 +418,14 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         onToast?("開始下載…", "arrow.down.circle")
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        // 新文件預設全幅（Safari 樣子），偵測到網站底部欄再切保留區；
+        // SPA 同文件導航不觸發此處，底部欄狀態保持。
+        DispatchQueue.main.async { [weak self] in
+            self?.hasSiteBottomBar = false
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -425,13 +515,14 @@ struct WebTabView: UIViewRepresentable {
     }
 
     private func applyInsets(to webView: WKWebView) {
-        // WKWebView 的 fixed 底部元素錨定在 contentInset 調整後的
-        // 版面 viewport：contentInset.bottom = 工具列總高時，
-        // 網站 fixed 底部欄完整坐在工具列上方（Safari 同理）。
+        // 全幅模式（一般網站）：frame 延伸到工具列底下，contentInset.bottom
+        // = 工具列總高，內容捲到底時最後一行完整停在工具列/迷你膠囊上方，
+        // 不被永久壓住；捲動中內容從半透明玻璃底下透出（Safari 樣子）。
+        // 保留區模式（網站自帶底部欄）：frame 已內縮，傳入 0。
         (webView as? FancyWebView)?.additionalBottomSafeInset = 0
-        if abs(webView.scrollView.contentInset.bottom) > 0.5 {
-            webView.scrollView.contentInset.bottom = 0
-            webView.scrollView.verticalScrollIndicatorInsets.bottom = 0
+        if abs(webView.scrollView.contentInset.bottom - bottomAdditionalInset) > 0.5 {
+            webView.scrollView.contentInset.bottom = bottomAdditionalInset
+            webView.scrollView.verticalScrollIndicatorInsets.bottom = bottomAdditionalInset
         }
         applyTopInset(to: webView)
     }
@@ -459,6 +550,14 @@ extension BrowserTab: WKScriptMessageHandler {
         case "fancyConsole":
             if let line = message.body as? String {
                 onConsoleLog?(line)
+            }
+        case "fancyBottomBar":
+            if let dict = message.body as? [String: Any],
+               let present = dict["present"] as? Bool {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.hasSiteBottomBar != present else { return }
+                    self.hasSiteBottomBar = present
+                }
             }
         case "fancyZap":
             if let dict = message.body as? [String: Any],
