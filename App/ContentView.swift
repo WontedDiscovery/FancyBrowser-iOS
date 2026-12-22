@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import LocalAuthentication
 
 struct ContentView: View {
@@ -8,12 +9,16 @@ struct ContentView: View {
     @State private var pageDragOffset: CGFloat = 0
     @State private var cardFrames: [UUID: CGRect] = [:]
     @State private var cardPreviewFrames: [UUID: CGRect] = [:]
-    @State private var flyOpacity: Double = 1
-    @State private var isClosingOverview = false
     @State private var flyImage: UIImage?
     @State private var flyFrame: CGRect = .zero
     @State private var flyCorner: CGFloat = 0
     @State private var flyingTabID: UUID?
+    /// 飛行中鎖定總覽/底部列輸入（約 0.5 秒），避免中途點擊把
+    /// 動畫打斷成雙影；完成或安全計時器到點必定解鎖。
+    @State private var isFlightActive = false
+    /// 截圖驗證用：把飛行凍結在中途比例（launch argument 專用）
+    @State private var debugFreezeFraction: CGFloat?
+    @State private var debugProbe = false
     /// 飛行 generation：舊 timer 不得清除新一次飛行
     @State private var flyGeneration = 0
     @State private var didLaunchSetup = false
@@ -24,6 +29,13 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { geo in
+            // root 座標系原點在 safe area 左上；全螢幕 rect 要往外擴
+            // safe area，飛行快照才真正覆蓋狀態列到螢幕底。
+            let fullRect = CGRect(
+                x: -geo.safeAreaInsets.leading,
+                y: -geo.safeAreaInsets.top,
+                width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
+                height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
             ZStack {
                 // 私密模式整體色調 morph 的底色
                 (store.isPrivateMode
@@ -48,9 +60,10 @@ struct ContentView: View {
                     TabOverviewView(
                         store: store,
                         flyingTabID: flyingTabID,
-                        onSelect: { tab in selectFromOverview(tab, screenSize: geo.size) })
+                        onSelect: { tab in selectFromOverview(tab, fullRect: fullRect) })
                         // 背景不透明、立即出現（Safari 式），不做整頁淡入疊影
                         .transition(reduceMotion ? .opacity : .identity)
+                        .allowsHitTesting(!isFlightActive)
                         .zIndex(2)
                 }
 
@@ -72,18 +85,30 @@ struct ContentView: View {
                         .zIndex(3)
                 }
 
-                // 飛入/飛出總覽的頁面快照
+                // 飛入/飛出總覽的單一頁面快照：寬度填滿 flyFrame、
+                // 頂部對齊、超出高度裁切——與卡片預覽完全相同的
+                // 裁切方式，落點/起點與預覽逐像素對齊，不雙影。
+                // 底下鋪網頁底色，快照高度不足時不透出底層。
                 if let flyImage {
-                    Image(uiImage: flyImage)
-                        .resizable()
-                        .scaledToFill()
-                        .opacity(flyOpacity)
-                        .frame(width: flyFrame.width, height: flyFrame.height)
-                        .clipShape(RoundedRectangle(cornerRadius: flyCorner, style: .continuous))
-                        .shadow(color: .black.opacity(0.28), radius: 24, y: 12)
-                        .position(x: flyFrame.midX, y: flyFrame.midY)
-                        .allowsHitTesting(false)
-                        .zIndex(4)
+                    ZStack(alignment: .top) {
+                        Color(uiColor: store.selectedTab.underPageColor ?? .systemBackground)
+                        Image(uiImage: flyImage)
+                            .resizable()
+                            .frame(
+                                width: flyFrame.width,
+                                height: flyFrame.width * flyImage.size.height
+                                    / max(flyImage.size.width, 1))
+                    }
+                    .frame(width: flyFrame.width, height: flyFrame.height, alignment: .top)
+                    .clipShape(UnevenRoundedRectangle(
+                        cornerRadii: RectangleCornerRadii(
+                            topLeading: 0, bottomLeading: flyCorner,
+                            bottomTrailing: flyCorner, topTrailing: 0),
+                        style: .continuous))
+                    .shadow(color: .black.opacity(0.28), radius: 24, y: 12)
+                    .position(x: flyFrame.midX, y: flyFrame.midY)
+                    .allowsHitTesting(false)
+                    .zIndex(4)
                 }
 
                 // 粒子爆發（Zap / 關閉分頁）
@@ -125,6 +150,26 @@ struct ContentView: View {
                         .zIndex(7)
                 }
 
+                if debugProbe {
+                    // 截圖驗證：卡片/預覽 frame 與叉叉中心是否重疊
+                    let tabID = store.selectedID
+                    let card = cardFrames[tabID] ?? .zero
+                    let preview = cardPreviewFrames[tabID] ?? .zero
+                    let xCenter = CGPoint(x: card.maxX - 24, y: card.minY + 24)
+                    VStack {
+                        Spacer()
+                        Text("PROBE card=\(Int(card.minX)),\(Int(card.minY)),\(Int(card.width))x\(Int(card.height)) preview=\(Int(preview.minX)),\(Int(preview.minY)),\(Int(preview.width))x\(Int(preview.height)) xCenter=\(Int(xCenter.x)),\(Int(xCenter.y)) xInPreview=\(preview.contains(xCenter)) tabs=\(store.tabs.count)")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color.white)
+                            .padding(10)
+                            .background(Color.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 120)
+                    }
+                    .allowsHitTesting(false)
+                    .zIndex(8)
+                }
+
                 VStack(spacing: 0) {
                     Spacer()
                     if let toast = store.toast {
@@ -143,12 +188,13 @@ struct ContentView: View {
                             tab: store.selectedTab,
                             namespace: glassNamespace,
                             pageDragOffset: $pageDragOffset,
-                            onOpenOverview: { openOverview(screenSize: geo.size) },
-                            onCloseOverview: { closeOverview(screenSize: geo.size) })
+                            onOpenOverview: { openOverview(fullRect: fullRect) },
+                            onCloseOverview: { closeOverview(fullRect: fullRect) })
                     }
                     .frame(maxWidth: 640)
                     .frame(maxWidth: .infinity)
                 }
+                .allowsHitTesting(!isFlightActive)
                 .zIndex(5)
             }
             .coordinateSpace(name: "root")
@@ -281,121 +327,184 @@ struct ContentView: View {
 
     // MARK: - 分頁總覽開關（目前頁縮小飛入網格 / 卡片放大回全屏）
 
-    private func openOverview(screenSize: CGSize) {
-        guard !store.showOverview else { return }
+    /// Safari 式單一快照形變：
+    /// - 開啟前先抓最新快照（捲動位置與活頁面一致，不跳位）；
+    /// - 總覽背景不透明立即出現、底層活頁面立即隱藏，飛行期間
+    ///   只有一張快照在動，絕不與活頁面/卡片預覽疊影；
+    /// - 快照頂部對齊填寬裁切，與卡片預覽同一裁切，精準落進
+    ///   並填滿預覽區；完成當下才顯示卡片預覽並移除快照（同
+    ///   一 transaction，不 crossfade）；
+    /// - 返回時總覽全程保留，快照放大到全螢幕後才移除總覽、
+    ///   顯示活頁面（同一 transaction）。
+    private func openOverview(fullRect: CGRect, freezeAt: CGFloat? = nil) {
+        guard !store.showOverview, !isFlightActive else { return }
         let tab = store.selectedTab
-        tab.refreshSnapshot(force: true)
         Haptics.tap(.light)
-        flyGeneration += 1
-        let generation = flyGeneration
-        isClosingOverview = false
-        if !reduceMotion, let snapshot = tab.snapshot {
+        debugFreezeFraction = freezeAt
+        if reduceMotion || tab.isStartPage {
+            flyingTabID = nil
+            flyImage = nil
+            withAnimation(reduceMotion ? Anim.reduced : nil) {
+                store.showOverview = true
+            }
+            return
+        }
+        tab.captureSnapshot { [self] image in
+            guard !store.showOverview, !isFlightActive else { return }
+            guard let image = image ?? tab.snapshot else {
+                withTransaction(Transaction(animation: nil)) {
+                    store.showOverview = true
+                }
+                return
+            }
+            flyGeneration += 1
+            let generation = flyGeneration
             flyingTabID = tab.id
-            flyImage = snapshot
-            flyOpacity = 1
-            flyFrame = CGRect(origin: .zero, size: screenSize)
+            flyImage = image
+            flyFrame = fullRect
             flyCorner = 0
-            withAnimation(Anim.morph) {
+            isFlightActive = true
+            withTransaction(Transaction(animation: nil)) {
                 store.showOverview = true
             }
-            // 等卡片版面完成、拿到預覽區位置後飛過去
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
-                flyToCard(tabID: tab.id, attempt: 0, generation: generation)
+            // 等卡片版面完成、拿到預覽區最終位置後飛過去
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                flyToCard(tabID: tab.id, fullRect: fullRect,
+                          attempt: 0, generation: generation)
             }
-        } else {
-            flyingTabID = nil
-            flyImage = nil
-            withAnimation(reduceMotion ? Anim.reduced : Anim.morph) {
-                store.showOverview = true
-            }
+            scheduleFlightSafety(generation: generation, closing: false)
         }
     }
 
-    private func flyToCard(tabID: UUID, attempt: Int, generation: Int) {
-        // 已被新一次飛行/關閉取代就放棄，不跟新動畫打架
+    private func flyToCard(tabID: UUID, fullRect: CGRect,
+                           attempt: Int, generation: Int) {
         guard generation == flyGeneration, store.showOverview else { return }
-        if let target = cardPreviewFrames[tabID] ?? cardFrames[tabID], target.width > 10 {
-            withAnimation(.spring(response: 0.58, dampingFraction: 0.86)) {
+        if let target = cardPreviewFrames[tabID], target.width > 10 {
+            if let freeze = debugFreezeFraction {
+                // 截圖驗證：凍結在中途，不跑動畫、不完成
+                flyGeneration += 1
+                flyFrame = interpolated(from: fullRect, to: target, fraction: freeze)
+                flyCorner = 22 * freeze
+                return
+            }
+            withAnimation(.spring(response: 0.52, dampingFraction: 0.88),
+                          completionCriteria: .logicallyComplete) {
                 flyFrame = target
-                flyCorner = 18
+                flyCorner = 22
+            } completion: {
+                finishOpenFlight(generation: generation)
             }
-            // 落點後與卡片預覽交叉淡出，不突然消失造成跳動/雙影
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.50) {
-                guard generation == flyGeneration else { return }
-                flyingTabID = nil
-                withAnimation(.easeOut(duration: 0.16)) { flyOpacity = 0 }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.70) {
-                if generation == flyGeneration {
-                    flyImage = nil
-                    flyOpacity = 1
-                }
-            }
-        } else if attempt < 6 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.07) {
-                flyToCard(tabID: tabID, attempt: attempt + 1, generation: generation)
+        } else if attempt < 8 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                flyToCard(tabID: tabID, fullRect: fullRect,
+                          attempt: attempt + 1, generation: generation)
             }
         } else {
-            flyingTabID = nil
-            flyImage = nil
-            flyOpacity = 1
+            finishOpenFlight(generation: generation)
         }
     }
 
-    private func selectFromOverview(_ tab: BrowserTab, screenSize: CGSize) {
-        guard store.showOverview, !isClosingOverview else { return }
+    private func finishOpenFlight(generation: Int) {
+        guard generation == flyGeneration, isFlightActive else { return }
+        withTransaction(Transaction(animation: nil)) {
+            flyingTabID = nil
+            flyImage = nil
+            isFlightActive = false
+        }
+    }
+
+    private func selectFromOverview(_ tab: BrowserTab, fullRect: CGRect,
+                                    freezeAt: CGFloat? = nil) {
+        guard store.showOverview, !isFlightActive else { return }
         Haptics.tap(.light)
+        debugFreezeFraction = freezeAt
+        let sourceFrame = cardPreviewFrames[tab.id]
+        if reduceMotion || tab.isStartPage || tab.snapshot == nil
+            || sourceFrame == nil || (sourceFrame?.width ?? 0) <= 10 {
+            withTransaction(Transaction(animation: nil)) {
+                store.selectTab(tab)
+                store.showOverview = false
+                flyingTabID = nil
+                flyImage = nil
+            }
+            return
+        }
         flyGeneration += 1
         let generation = flyGeneration
-        isClosingOverview = true
-        let sourceFrame = cardPreviewFrames[tab.id] ?? cardFrames[tab.id]
-        if !reduceMotion, let snapshot = tab.snapshot, let frame = sourceFrame, frame.width > 10 {
-            flyingTabID = tab.id
-            flyImage = snapshot
-            flyOpacity = 1
-            flyFrame = frame
-            flyCorner = 18
+        flyingTabID = tab.id
+        flyImage = tab.snapshot
+        flyFrame = sourceFrame!
+        flyCorner = 22
+        isFlightActive = true
+        withTransaction(Transaction(animation: nil)) {
             store.selectTab(tab)
-            DispatchQueue.main.async {
-                guard generation == flyGeneration else { return }
-                withAnimation(.spring(response: 0.56, dampingFraction: 0.86)) {
-                    flyFrame = CGRect(origin: .zero, size: screenSize)
-                    flyCorner = 0
-                }
+        }
+        DispatchQueue.main.async {
+            guard generation == flyGeneration else { return }
+            if let freeze = debugFreezeFraction {
+                flyGeneration += 1
+                flyFrame = interpolated(from: sourceFrame!, to: fullRect,
+                                        fraction: freeze)
+                flyCorner = 22 * (1 - freeze)
+                return
             }
-            // 快照接近全屏時才移除總覽，底層頁面在快照下出現，不疊影
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.40) {
-                guard generation == flyGeneration else { return }
-                store.showOverview = false
+            withAnimation(.spring(response: 0.52, dampingFraction: 0.88),
+                          completionCriteria: .logicallyComplete) {
+                flyFrame = fullRect
+                flyCorner = 0
+            } completion: {
+                finishCloseFlight(generation: generation)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.56) {
-                guard generation == flyGeneration else { return }
-                withAnimation(.easeOut(duration: 0.16)) { flyOpacity = 0 }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.76) {
-                if generation == flyGeneration {
-                    flyingTabID = nil
-                    flyImage = nil
-                    flyOpacity = 1
-                    isClosingOverview = false
-                }
-            }
-        } else {
+        }
+        scheduleFlightSafety(generation: generation, closing: true)
+    }
+
+    private func finishCloseFlight(generation: Int) {
+        guard generation == flyGeneration, isFlightActive else { return }
+        withTransaction(Transaction(animation: nil)) {
+            store.showOverview = false
             flyingTabID = nil
             flyImage = nil
-            flyOpacity = 1
-            store.selectTab(tab)
-            withAnimation(reduceMotion ? Anim.reduced : Anim.morph) {
-                store.showOverview = false
-            }
-            isClosingOverview = false
+            isFlightActive = false
         }
     }
 
-    private func closeOverview(screenSize: CGSize) {
-        selectFromOverview(store.selectedTab, screenSize: screenSize)
+    /// 動畫完成回呼若因任何原因沒觸發，1.2 秒後強制收尾解鎖，
+    /// 不讓輸入永久鎖死或快照殘留。
+    private func scheduleFlightSafety(generation: Int, closing: Bool) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            guard generation == flyGeneration, isFlightActive else { return }
+            if closing {
+                finishCloseFlight(generation: generation)
+            } else {
+                finishOpenFlight(generation: generation)
+            }
+        }
     }
 
+    private func interpolated(from: CGRect, to: CGRect,
+                              fraction: CGFloat) -> CGRect {
+        CGRect(
+            x: from.origin.x + (to.origin.x - from.origin.x) * fraction,
+            y: from.origin.y + (to.origin.y - from.origin.y) * fraction,
+            width: from.width + (to.width - from.width) * fraction,
+            height: from.height + (to.height - from.height) * fraction)
+    }
+
+    private func closeOverview(fullRect: CGRect) {
+        selectFromOverview(store.selectedTab, fullRect: fullRect)
+    }
+
+    /// 截圖/自動化驗證用全螢幕 rect（root 座標系）
+    private var debugFullRect: CGRect {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
+        let bounds = window?.bounds ?? UIScreen.main.bounds
+        let top = window?.safeAreaInsets.top ?? 0
+        return CGRect(x: 0, y: -top, width: bounds.width, height: bounds.height)
+    }
 
     // MARK: - 私密分頁鎖（Face ID / 密碼）
 
@@ -645,6 +754,38 @@ struct ContentView: View {
                 tab.webView.evaluateJavaScript(
                     "window.scrollTo(0, 900)",
                     completionHandler: nil)
+            }
+        } else if args.contains("-overviewopen") || args.contains("-overviewmid")
+                    || args.contains("-overviewreturnmid") || args.contains("-overviewprobe") {
+            // 總覽飛行/叉叉驗證：兩個本機分頁，進總覽（可凍結中途）
+            func localPage(_ tab: BrowserTab, title: String, color: String) {
+                tab.isStartPage = false
+                tab.urlString = "https://\(title).example/"
+                tab.webView.loadHTMLString("""
+                <!doctype html><html><head><title>\(title)</title>
+                <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+                <style>body{margin:0;font-family:-apple-system;background:#fff;color:#111;padding:0 20px}
+                h1{color:\(color)}p{font-size:20px;line-height:1.55}a{color:#0645ad}</style></head>
+                <body><h1>\(title)</h1>
+                <script>for(var i=1;i<=40;i++)document.write('<p>第'+i+'段：特點是<a href="#">自由內容</a>、自由編輯、自由版權，全球最大且最受大眾歡迎的參考工具書。</p>')</script>
+                </body></html>
+                """, baseURL: nil)
+            }
+            let tabA = store.selectedTab
+            localPage(tabA, title: "PageA", color: "#0645ad")
+            let tabB = store.newTab(isPrivate: false, zoom: false)
+            localPage(tabB, title: "PageB", color: "#a33")
+            store.selectedID = tabA.id
+            if args.contains("-overviewprobe") { debugProbe = true }
+            let freeze: CGFloat? = args.contains("-overviewmid") ? 0.45 : nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+                openOverview(fullRect: debugFullRect, freezeAt: freeze)
+                if args.contains("-overviewreturnmid") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                        selectFromOverview(store.selectedTab,
+                                           fullRect: debugFullRect, freezeAt: 0.45)
+                    }
+                }
             }
         } else if args.contains("-google") {
             // 一般網站全幅延伸到玻璃列底下（無灰色保留帶）

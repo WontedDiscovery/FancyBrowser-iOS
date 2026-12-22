@@ -314,6 +314,26 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         }
     }
 
+    /// 抓最新快照並回呼（進總覽飛行前用，確保捲動位置與活頁面一致）
+    func captureSnapshot(completion: @escaping (UIImage?) -> Void) {
+        guard !isStartPage, webView.bounds.width > 10 else {
+            completion(snapshot)
+            return
+        }
+        let config = WKSnapshotConfiguration()
+        config.rect = webView.bounds
+        config.afterScreenUpdates = false
+        webView.takeSnapshot(with: config) { [weak self] image, _ in
+            DispatchQueue.main.async {
+                if let image {
+                    self?.snapshot = image
+                    self?.lastSnapshotAt = Date()
+                }
+                completion(image ?? self?.snapshot)
+            }
+        }
+    }
+
     private var snapshotInFlight = false
     private var lastSnapshotAt: Date = .distantPast
 

@@ -151,7 +151,8 @@ struct BottomChrome: View {
         }
         .buttonStyle(PressableStyle())
         .glassEffect(.regular.tint(glassTint).interactive(), in: Circle())
-        .glassEffectID("tabs", in: namespace)
+        .accessibilityIdentifier("tabsButton")
+            .glassEffectID("tabs", in: namespace)
         .glassEffectTransition(.matchedGeometry)
         .contextMenu {
             Button {
@@ -804,6 +805,7 @@ struct BottomChrome: View {
             Button("完成") {
                 onCloseOverview()
             }
+            .accessibilityIdentifier("overviewDoneButton")
             .font(.system(size: 16, weight: .semibold))
             .padding(.horizontal, 20)
             .frame(height: 52)

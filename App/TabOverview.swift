@@ -149,7 +149,14 @@ struct TabOverviewView: View {
                                 isSelected: tab.id == store.selectedID,
                                 isHiddenForFlight: tab.id == flyingTabID,
                                 onSelect: { onSelect(tab) })
-                                .staggerIn(index: index + 1, appeared: appeared)
+                                // 卡片只淡入、不縮放/位移：transform 會污染
+                                // preference 回報的預覽區 frame，飛行落點
+                                // 變成縮小內縮的白框（實機影片根因之一）。
+                                .opacity(appeared || tab.id == flyingTabID ? 1 : 0)
+                                .animation(
+                                    .easeOut(duration: 0.28)
+                                        .delay(Double(min(index, 8)) * 0.03),
+                                    value: appeared)
                         }
                     }
                     .padding(.horizontal, 18)
@@ -238,6 +245,7 @@ struct TabCardView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("tabTitleButton")
 
                 Button {
                     flyOutAndClose()
@@ -252,17 +260,20 @@ struct TabCardView: View {
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityLabel("關閉分頁")
+                .accessibilityIdentifier("closeTabButton")
             }
             .padding(.leading, 10)
             .padding(.trailing, 2)
             .padding(.vertical, 2)
+            // 標題列（含叉叉）永遠在預覽之上
+            .zIndex(1)
 
             // 頁面預覽（整塊是選取 Button，長按選單只掛在預覽上）
             Button {
                 guard !isFlyingOut else { return }
                 onSelect()
             } label: {
-            ZStack {
+            ZStack(alignment: .top) {
                 if let snapshot = tab.snapshot {
                     Image(uiImage: snapshot)
                         .resizable()
@@ -310,8 +321,12 @@ struct TabCardView: View {
                     .padding(8)
                 }
             }
-            .frame(height: 210)
+            .frame(height: 210, alignment: .top)
             .clipped()
+            // 關鍵：把 hit area 限制在預覽 frame 內。scaledToFill
+            // 圖片會溢出 frame，.clipped() 只裁視覺不裁 hit testing，
+            // 溢出區原本蓋住標題列叉叉，點叉叉變成點預覽選取分頁。
+            .contentShape(Rectangle())
             // 飛行中只藏預覽圖，卡片外框/標題留著當落點，不產生雙重影像
             .opacity(isHiddenForFlight ? 0 : 1)
             .background {
@@ -323,6 +338,8 @@ struct TabCardView: View {
             }
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("tabPreviewButton")
+            .zIndex(0)
             .contextMenu { cardContextMenu }
         }
         .background(Color(uiColor: .systemBackground))
@@ -331,6 +348,7 @@ struct TabCardView: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .stroke(isSelected ? Color.blue.opacity(0.85) : Color.black.opacity(0.06),
                         lineWidth: isSelected ? 2.6 : 1)
+                .allowsHitTesting(false)
         }
         .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
         .background {
@@ -444,11 +462,17 @@ struct TabCardView: View {
             dragOffset = CGSize(width: direction * 520, height: -60)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) {
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.82)) {
-                store.closeTab(tab)
-                // 關掉最後一個分頁：照 Safari 回到新分頁起始頁，不留在總覽
-                if wasLastTab {
+            if wasLastTab {
+                // 關掉唯一分頁：closeTab 會建立全新起始頁分頁，
+                // 同步關閉總覽直接顯示起始頁，不留在總覽、
+                // 也不假裝關了又長回來（分頁數維持 1，但是新分頁）。
+                withTransaction(Transaction(animation: nil)) {
+                    store.closeTab(tab)
                     store.showOverview = false
+                }
+            } else {
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.82)) {
+                    store.closeTab(tab)
                 }
             }
         }
