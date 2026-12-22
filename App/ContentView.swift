@@ -646,8 +646,12 @@ struct PageContainer: View {
                 // viewport 底緣停在工具列上方：網站 fixed 底部導航欄
                 // （YouTube 首頁/Shorts/個人中心）完整露出、不被玻璃列蓋住。
                 // 工具列後方鋪網頁底色，玻璃仍透出接近頁面的色調。
-                WebTabView(tab: tab, topInset: topInset + 8, bottomAdditionalInset: bottomAdditionalInset)
-                    .padding(.bottom, bottomAdditionalInset)
+                GeometryReader { geo in
+                    WebTabView(tab: tab, topInset: topInset + 8, bottomAdditionalInset: bottomAdditionalInset)
+                        .frame(width: geo.size.width,
+                               height: max(0, geo.size.height - bottomAdditionalInset))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
                     .background(
                         tab.isPrivate
                             ? Color(red: 0.11, green: 0.11, blue: 0.12)

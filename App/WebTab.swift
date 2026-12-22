@@ -415,6 +415,7 @@ struct WebTabView: UIViewRepresentable {
     var bottomAdditionalInset: CGFloat = 66
 
     func makeUIView(context: Context) -> WKWebView {
+        tab.webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         applyInsets(to: tab.webView)
         return tab.webView
     }
