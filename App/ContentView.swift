@@ -830,7 +830,7 @@ struct ContentView: View {
                         'background:yellow;color:#000;font-size:11px;z-index:2147483647;'+
                         'white-space:pre-wrap;padding:6px';
                       d.textContent=out.slice(0,14).join('\n');
-                      d.id='ytprobe';document.body.appendChild(d);setInterval(function(){if(!document.getElementById('ytprobe'))document.body.appendChild(d);},1000);
+                      d.id='ytprobe';document.documentElement.appendChild(d);setInterval(function(){if(!document.getElementById('ytprobe'))document.documentElement.appendChild(d);},1000);
                     })()
                     """, completionHandler: nil)
                 }
@@ -934,8 +934,16 @@ struct TopBlurView: UIViewRepresentable {
 /// mask frame 必須在 layoutSubviews 同步：makeUIView/updateUIView
 /// 當下 bounds 還是 zero，mask frame 為零會讓整個 blur 不見
 /// （run #27 證實：狀態列下文字仍銳利）。
+///
+/// material blur 的 tint 會把文字洗淡（run #28/#29：ultraThin
+/// 仍是淺灰字，不像 Safari 參考圖的深色糊字），所以優先把
+/// backdrop layer 的 filters 換成系統 variableBlur filter
+/// （無 tint、漸層 mask 控制模糊半徑，Safari scroll edge 同款
+/// 機制）；取不到 filter 時退回 material＋漸層 mask。
 final class TopBlurUIView: UIVisualEffectView {
     private let gradientMask = CAGradientLayer()
+    private var variableBlurFilter: NSObject?
+    private var lastMaskSize: CGSize = .zero
 
     init() {
         super.init(effect: UIBlurEffect(style: .systemUltraThinMaterial))
@@ -949,13 +957,51 @@ final class TopBlurUIView: UIVisualEffectView {
         gradientMask.startPoint = CGPoint(x: 0.5, y: 0)
         gradientMask.endPoint = CGPoint(x: 0.5, y: 1)
         layer.mask = gradientMask
+        applyVariableBlurIfAvailable()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
 
+    private func applyVariableBlurIfAvailable() {
+        guard let filterClass = NSClassFromString("CIFilter") as? NSObject.Type
+        else { return }
+        let selector = NSSelectorFromString("filterWithName:")
+        guard filterClass.responds(to: selector),
+              let filter = filterClass.perform(selector, with: "variableBlur")?
+                .takeUnretainedValue() as? NSObject,
+              let backdropLayer = subviews.first?.layer
+        else { return }
+        filter.setValue(18.0, forKey: "inputRadius")
+        filter.setValue(true, forKey: "inputNormalizeEdges")
+        backdropLayer.filters = [filter]
+        variableBlurFilter = filter
+        layer.mask = nil
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         gradientMask.frame = bounds
+        guard let filter = variableBlurFilter,
+              bounds.width > 0, bounds.height > 0,
+              bounds.size != lastMaskSize else { return }
+        lastMaskSize = bounds.size
+        let renderer = UIGraphicsImageRenderer(size: bounds.size)
+        let image = renderer.image { context in
+            let colors = [
+                UIColor.black.withAlphaComponent(1).cgColor,
+                UIColor.black.withAlphaComponent(0.85).cgColor,
+                UIColor.black.withAlphaComponent(0).cgColor
+            ] as CFArray
+            guard let gradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: colors, locations: [0, 0.55, 1]) else { return }
+            context.cgContext.drawLinearGradient(
+                gradient,
+                start: CGPoint(x: 0, y: 0),
+                end: CGPoint(x: 0, y: bounds.height),
+                options: [])
+        }
+        filter.setValue(image.cgImage, forKey: "inputMaskImage")
     }
 }
