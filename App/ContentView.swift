@@ -24,7 +24,7 @@ struct ContentView: View {
             ZStack {
                 // 私密模式整體色調 morph 的底色
                 (store.isPrivateMode
-                    ? Color(red: 0.04, green: 0.03, blue: 0.11)
+                    ? Color(red: 0.11, green: 0.11, blue: 0.12)
                     : Color(uiColor: .systemBackground))
                     .ignoresSafeArea()
                     .animation(.easeInOut(duration: 0.6), value: store.isPrivateMode)
@@ -229,7 +229,7 @@ struct ContentView: View {
     private func toastView(_ toast: ToastMessage) -> some View {
         HStack(spacing: 9) {
             Image(systemName: toast.icon)
-                .foregroundStyle(Color.indigo)
+                .foregroundStyle(Color.blue)
             Text(toast.text)
                 .font(.subheadline.weight(.medium))
                 .lineLimit(2)
@@ -239,7 +239,7 @@ struct ContentView: View {
                     store.restoreLastClosed()
                 }
                 .font(.subheadline.weight(.bold))
-                .foregroundStyle(Color.indigo)
+                .foregroundStyle(Color.blue)
             }
         }
         .padding(.horizontal, 18)
@@ -371,7 +371,7 @@ struct ContentView: View {
                         .padding(.vertical, 13)
                 }
                 .buttonStyle(PressableStyle())
-                .glassEffect(.regular.tint(Color.indigo.opacity(0.45)).interactive(), in: Capsule())
+                .glassEffect(.regular.tint(Color.gray.opacity(0.40)).interactive(), in: Capsule())
                 .foregroundStyle(Color.white)
             }
         }

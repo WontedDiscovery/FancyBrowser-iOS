@@ -220,38 +220,6 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("起始頁主題") {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
-                        ForEach(Array(AuroraTheme.all.enumerated()), id: \.element.id) { index, theme in
-                            Button {
-                                withAnimation(Anim.morphFast) { settings.themeID = theme.id }
-                                Haptics.select()
-                            } label: {
-                                VStack(spacing: 6) {
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .fill(LinearGradient(
-                                            colors: [theme.colors(isDark: false)[0],
-                                                     theme.colors(isDark: false)[4],
-                                                     theme.colors(isDark: false)[8]],
-                                            startPoint: .topLeading, endPoint: .bottomTrailing))
-                                        .frame(height: 52)
-                                        .overlay {
-                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                                .stroke(settings.themeID == theme.id ? Color.indigo : Color.clear,
-                                                        lineWidth: 2.5)
-                                        }
-                                    Text(theme.name)
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(Color.primary)
-                                }
-                            }
-                            .buttonStyle(PressableStyle())
-                            .staggerIn(index: index, appeared: appeared)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-
                 Section("動態") {
                     Picker("動態強度", selection: $settings.motion) {
                         ForEach(MotionIntensity.allCases, id: \.self) { level in

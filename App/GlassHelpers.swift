@@ -59,7 +59,7 @@ struct ParticleBurst: View {
     }
 
     private var particles: [Particle] {
-        let palette: [Color] = [.cyan, .purple, .pink, .indigo, .mint]
+        let palette: [Color] = [.blue, .cyan, .gray, .blue, .secondary]
         return (0..<Anim.particleCount).map { i in
             // 確定性偽隨機，避免重繪時跳動
             let seed = Double(i) * 2.399963
@@ -130,7 +130,7 @@ struct FaviconView: View {
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(LinearGradient(
-                    colors: [Color.indigo.opacity(0.85), Color.purple.opacity(0.85)],
+                    colors: [Color.blue.opacity(0.85), Color.gray.opacity(0.85)],
                     startPoint: .topLeading, endPoint: .bottomTrailing))
             Text(String(URLTools.displayDomain(for: urlString).prefix(1)).uppercased())
                 .font(.system(size: size * 0.45, weight: .bold, design: .rounded))
@@ -167,7 +167,7 @@ struct ShimmerProgress: View {
                 // 內部進度填充：漸層寬度隨進度生長
                 GeometryReader { geo in
                     LinearGradient(
-                        colors: [Color.cyan.opacity(0.28), Color.purple.opacity(0.28), Color.pink.opacity(0.28)],
+                        colors: [Color.blue.opacity(0.22), Color.cyan.opacity(0.22), Color.blue.opacity(0.22)],
                         startPoint: .leading, endPoint: .trailing)
                         .frame(width: max(geo.size.width * progress, 0))
                         .animation(.spring(response: 0.5, dampingFraction: 0.9), value: progress)
@@ -177,7 +177,7 @@ struct ShimmerProgress: View {
                     .stroke(
                         AngularGradient(
                             gradient: Gradient(colors: [
-                                .clear, .cyan, .purple, .pink, .clear, .clear
+                                .clear, .blue, .cyan, .blue, .clear, .clear
                             ]),
                             center: .center,
                             startAngle: angle,
@@ -235,21 +235,44 @@ struct AuroraBackground: View {
     }
 
     private var colors: [Color] {
+        // Safari 風格：乾淨淺/深灰跟隨系統，光暈非常低調；私密為 Safari 深灰
         if isPrivate {
-            // 私密模式專屬深紫色調（不受主題影響）
             return [
-                Color(red: 0.05, green: 0.04, blue: 0.14),
-                Color(red: 0.12, green: 0.06, blue: 0.30),
-                Color(red: 0.03, green: 0.05, blue: 0.16),
-                Color(red: 0.16, green: 0.08, blue: 0.34),
-                Color(red: 0.25, green: 0.12, blue: 0.45),
-                Color(red: 0.05, green: 0.10, blue: 0.28),
-                Color(red: 0.02, green: 0.02, blue: 0.08),
-                Color(red: 0.10, green: 0.05, blue: 0.24),
-                Color(red: 0.04, green: 0.03, blue: 0.12)
+                Color(red: 0.11, green: 0.11, blue: 0.12),
+                Color(red: 0.13, green: 0.13, blue: 0.14),
+                Color(red: 0.10, green: 0.10, blue: 0.11),
+                Color(red: 0.14, green: 0.14, blue: 0.15),
+                Color(red: 0.16, green: 0.16, blue: 0.17),
+                Color(red: 0.12, green: 0.12, blue: 0.13),
+                Color(red: 0.09, green: 0.09, blue: 0.10),
+                Color(red: 0.12, green: 0.12, blue: 0.13),
+                Color(red: 0.10, green: 0.10, blue: 0.11)
             ]
         }
-        return theme.colors(isDark: colorScheme == .dark)
+        if colorScheme == .dark {
+            return [
+                Color(red: 0.07, green: 0.07, blue: 0.08),
+                Color(red: 0.09, green: 0.09, blue: 0.10),
+                Color(red: 0.06, green: 0.06, blue: 0.07),
+                Color(red: 0.10, green: 0.10, blue: 0.11),
+                Color(red: 0.11, green: 0.11, blue: 0.12),
+                Color(red: 0.08, green: 0.08, blue: 0.09),
+                Color(red: 0.05, green: 0.05, blue: 0.06),
+                Color(red: 0.08, green: 0.08, blue: 0.09),
+                Color(red: 0.06, green: 0.06, blue: 0.07)
+            ]
+        }
+        return [
+            Color(red: 0.96, green: 0.97, blue: 0.99),
+            Color(red: 0.94, green: 0.96, blue: 0.99),
+            Color(red: 0.97, green: 0.97, blue: 0.98),
+            Color(red: 0.93, green: 0.95, blue: 0.98),
+            Color(red: 0.95, green: 0.96, blue: 0.99),
+            Color(red: 0.96, green: 0.96, blue: 0.97),
+            Color(red: 0.94, green: 0.95, blue: 0.97),
+            Color(red: 0.95, green: 0.96, blue: 0.98),
+            Color(red: 0.96, green: 0.97, blue: 0.98)
+        ]
 
     }
 }

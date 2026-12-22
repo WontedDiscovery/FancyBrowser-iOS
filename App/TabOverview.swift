@@ -42,8 +42,8 @@ struct TabOverviewView: View {
         ZStack {
             // 背景：依私密模式/深色模式 morph 色調
             (isDark
-                ? Color(red: 0.05, green: 0.04, blue: 0.13)
-                : Color(red: 0.90, green: 0.92, blue: 0.97))
+                ? Color(red: 0.11, green: 0.11, blue: 0.12)
+                : Color(red: 0.95, green: 0.95, blue: 0.97))
                 .ignoresSafeArea()
                 .animation(.easeInOut(duration: 0.55), value: store.isPrivateMode)
 
@@ -207,7 +207,7 @@ struct TabCardView: View {
                 } else {
                     Image(systemName: tab.isPrivate ? "eye.slash.fill" : "sparkles")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(tab.isPrivate ? Color.purple : Color.indigo)
+                        .foregroundStyle(tab.isPrivate ? Color.purple : Color.blue)
                         .frame(width: 20, height: 20)
                 }
                 Text(tab.displayTitle)
@@ -240,7 +240,7 @@ struct TabCardView: View {
                     VStack(spacing: 8) {
                         Image(systemName: tab.isPrivate ? "eye.slash.fill" : "sparkles")
                             .font(.system(size: 30, weight: .semibold))
-                            .foregroundStyle(tab.isPrivate ? Color.white.opacity(0.85) : Color.indigo)
+                            .foregroundStyle(tab.isPrivate ? Color.white.opacity(0.85) : Color.blue)
                         Text(tab.displayDomain)
                             .font(.caption)
                             .foregroundStyle(tab.isPrivate ? Color.white.opacity(0.7) : Color.secondary)
@@ -256,7 +256,7 @@ struct TabCardView: View {
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(.white)
                                 .padding(6)
-                                .background(Color.indigo.opacity(0.85), in: Circle())
+                                .background(Color.blue.opacity(0.85), in: Circle())
                         }
                         Spacer()
                     }
@@ -285,7 +285,7 @@ struct TabCardView: View {
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(isSelected ? Color.indigo.opacity(0.85) : Color.black.opacity(0.06),
+                .stroke(isSelected ? Color.blue.opacity(0.85) : Color.black.opacity(0.06),
                         lineWidth: isSelected ? 2.6 : 1)
         }
         .shadow(color: .black.opacity(0.18), radius: 16, y: 8)

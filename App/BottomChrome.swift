@@ -24,7 +24,7 @@ struct BottomChrome: View {
     @State private var suggestTask: Task<Void, Never>?
 
     private var glassTint: Color? {
-        store.isPrivateMode ? Color.indigo.opacity(0.45) : nil
+        store.isPrivateMode ? Color.gray.opacity(0.35) : nil
     }
 
     var body: some View {
@@ -564,7 +564,7 @@ struct BottomChrome: View {
                 }
             },
             MenuItem(id: "desktop", title: "桌面版網站", icon: "desktopcomputer",
-                     tint: .indigo, isOn: tab.desktopMode) {
+                     tint: .blue, isOn: tab.desktopMode) {
                 tab.toggleDesktopMode()
                 closeMenu()
             },
@@ -647,7 +647,7 @@ struct BottomChrome: View {
                 }
             },
             MenuItem(id: "settings", title: "設定", icon: "gearshape.fill",
-                     tint: .indigo) {
+                     tint: .blue) {
                 closeMenu()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     store.activeSheet = .settings

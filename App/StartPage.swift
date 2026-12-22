@@ -58,7 +58,7 @@ struct StartPageView: View {
         VStack(spacing: 8) {
             Image(systemName: tab.isPrivate ? "eye.slash.fill" : "sparkles")
                 .font(.system(size: 34, weight: .semibold))
-                .foregroundStyle(tab.isPrivate ? Color.purple.opacity(0.9) : Color.indigo)
+                .foregroundStyle(tab.isPrivate ? Color.purple.opacity(0.9) : Color.blue)
                 .scaleEffect(appeared ? 1 : 0.5)
                 .opacity(appeared ? 1 : 0)
                 .animation(.spring(response: 0.55, dampingFraction: 0.6), value: appeared)
@@ -105,7 +105,7 @@ struct StartPageView: View {
             Spacer()
         }
         .padding(16)
-        .glassEffect(.regular.tint(Color.indigo.opacity(0.35)), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .glassEffect(.regular.tint(Color.gray.opacity(0.30)), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .staggerIn(index: 2, appeared: appeared)
     }
 
@@ -302,7 +302,7 @@ extension StartPageView {
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: item.isRead ? "book" : "book.fill")
-                                .foregroundStyle(item.isRead ? Color.secondary : Color.indigo)
+                                .foregroundStyle(item.isRead ? Color.secondary : Color.blue)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title)
                                     .font(.subheadline)
@@ -315,7 +315,7 @@ extension StartPageView {
                             }
                             Spacer()
                             if !item.isRead {
-                                Circle().fill(Color.indigo).frame(width: 8, height: 8)
+                                Circle().fill(Color.blue).frame(width: 8, height: 8)
                             }
                         }
                         .padding(.horizontal, 14)
