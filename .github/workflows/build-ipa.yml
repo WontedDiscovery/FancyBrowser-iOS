@@ -266,6 +266,7 @@ jobs:
           # overview closes to a fresh start page. Then reopen the
           # overview via the tabs button and capture mid-flight.
           echo "== AXe tap automation =="
+          exec > >(tee axe-log.txt) 2>&1
           if brew install cameroncooke/axe/axe >/tmp/axe-install.log 2>&1; then
             echo "axe installed: $(axe --version 2>/dev/null || echo unknown)"
             xcrun simctl ui "$UDID" appearance light || true
@@ -274,22 +275,24 @@ jobs:
             sleep 7
             axe describe-ui --udid "$UDID" > /tmp/axe-ui.txt 2>&1 || true
             grep -i -A2 -B2 "closeTabButton" /tmp/axe-ui.txt | head -40 || true
-            echo "-- tap X #1 (expect 2 tabs -> 1, stay in overview)"
-            axe tap --id closeTabButton --udid "$UDID" || echo "::warning::axe tap X #1 failed"
+            echo "-- describe point at X center (163,295)"
+            axe describe-ui --point 163,295 --udid "$UDID" || true
+            echo "-- tap X #1 by coordinates (expect 2 tabs -> 1, stay in overview)"
+            axe tap -x 163 -y 295 --udid "$UDID" || echo "::warning::axe tap X #1 failed"
             sleep 2
             xcrun simctl io "$UDID" screenshot screenshot-xtap1.png || true
-            echo "-- tap X #2 (expect last tab -> fresh start page)"
-            axe tap --id closeTabButton --udid "$UDID" || echo "::warning::axe tap X #2 failed"
+            echo "-- tap X #2 by coordinates (expect last tab -> fresh start page)"
+            axe tap -x 163 -y 295 --udid "$UDID" || echo "::warning::axe tap X #2 failed"
             sleep 2
             xcrun simctl io "$UDID" screenshot screenshot-xtap2.png || true
-            echo "-- tap tabs button (expect overview, capture mid-flight)"
-            axe tap --id tabsButton --udid "$UDID" || echo "::warning::axe tap tabsButton failed"
+            echo "-- tap tabs button by coordinates (expect overview, capture mid-flight)"
+            axe tap -x 348 -y 778 --udid "$UDID" || echo "::warning::axe tap tabsButton failed"
             sleep 0.3
             xcrun simctl io "$UDID" screenshot screenshot-overviewflight-axe.png || true
             sleep 2
             xcrun simctl io "$UDID" screenshot screenshot-overview-axe.png || true
-            echo "-- tap card preview (expect back to page)"
-            axe tap --id tabPreviewButton --udid "$UDID" || echo "::warning::axe tap tabPreviewButton failed"
+            echo "-- tap card preview by coordinates (expect back to page)"
+            axe tap -x 102 -y 424 --udid "$UDID" || echo "::warning::axe tap tabPreviewButton failed"
             sleep 0.3
             xcrun simctl io "$UDID" screenshot screenshot-returnflight-axe.png || true
             sleep 2
@@ -313,4 +316,5 @@ jobs:
             exit 0
           fi
           gh release upload "$RELEASE_TAG" "${SHOTS[@]}" --clobber
+          if [ -f axe-log.txt ]; then gh release upload "$RELEASE_TAG" axe-log.txt --clobber || true; fi
           echo "uploaded: ${SHOTS[*]}"

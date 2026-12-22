@@ -51,10 +51,23 @@ struct ContentView: View {
                     .opacity(store.showOverview ? 0 : 1)
                     .animation(nil, value: store.showOverview)
 
-                // 頂部真模糊不靠遮罩：WebView frame 延伸到狀態列底下，
-                // iOS 26 原生 topEdgeEffect（soft）在 FancyWebView 強制開啟，
-                // 捲入狀態列區的內容被系統 variable blur、內容透出但糊掉
-                // （Safari 樣子）；舊版底色漸層遮罩會把文字洗白，已移除。
+                // 頂部真模糊：WebView frame 延伸到狀態列底下，捲入
+                // 狀態列區的內容由 TopBlurView（UIVisualEffectView
+                // backdrop blur＋漸層 mask）做 variable blur，越靠頂
+                // 越糊、內容透出但糊掉（Safari 樣子）。實測 iOS 26
+                // 原生 topEdgeEffect 在無系統 bar 的 WKWebView 上不
+                // 會自己出現（run #26 截圖文字在狀態列下仍銳利），
+                // 所以用真 backdrop blur，不用底色漸層洗白。
+                if !store.selectedTab.isStartPage && !store.showOverview {
+                    TopBlurView()
+                        .frame(width: geo.size.width,
+                               height: geo.safeAreaInsets.top + 28)
+                        .position(x: geo.size.width / 2,
+                                  y: -geo.safeAreaInsets.top
+                                      + (geo.safeAreaInsets.top + 28) / 2)
+                        .allowsHitTesting(false)
+                        .zIndex(1)
+                }
 
                 if store.showOverview {
                     TabOverviewView(
@@ -749,7 +762,7 @@ struct ContentView: View {
         } else if args.contains("-wiki") {
             // 真 Wikipedia 長文捲動：對照 Ian 參考圖的狀態列模糊
             let tab = store.selectedTab
-            tab.load(URL(string: "https://zh.wikipedia.org/wiki/%E7%B6%AD%E5%9F%BA%E7%99%BE%E7%A7%91")!)
+            tab.load(URL(string: "https://zh.m.wikipedia.org/wiki/%E7%B6%AD%E5%9F%BA%E7%99%BE%E7%A7%91")!)
             DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) {
                 tab.webView.evaluateJavaScript(
                     "window.scrollTo(0, 900)",
@@ -874,5 +887,32 @@ struct PageContainer: View {
                 entered = true
             }
         }
+    }
+}
+
+/// 狀態列區 variable blur：UIVisualEffectView 的 backdrop blur
+/// （真模糊底下捲動的網頁內容）＋垂直漸層 mask，頂部全模糊、
+/// 往下漸漸透明到狀態列下緣下方 28pt，內容透出但糊掉，
+/// 不是底色漸層洗白、也不是灰色塊。深/淺色由 material 自動適應。
+struct TopBlurView: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let view = UIVisualEffectView(
+            effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        view.isUserInteractionEnabled = false
+        let mask = CAGradientLayer()
+        mask.colors = [
+            UIColor.black.withAlphaComponent(1).cgColor,
+            UIColor.black.withAlphaComponent(0.92).cgColor,
+            UIColor.black.withAlphaComponent(0).cgColor
+        ]
+        mask.locations = [0, 0.55, 1]
+        mask.startPoint = CGPoint(x: 0.5, y: 0)
+        mask.endPoint = CGPoint(x: 0.5, y: 1)
+        view.layer.mask = mask
+        return view
+    }
+
+    func updateUIView(_ uiView: UIVisualEffectView, context: Context) {
+        uiView.layer.mask?.frame = uiView.bounds
     }
 }

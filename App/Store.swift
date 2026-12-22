@@ -249,7 +249,11 @@ final class BrowserStore: ObservableObject {
             if !finishedTab.isPrivate, let url = finishedTab.currentURL {
                 self.recordHistory(title: finishedTab.displayTitle, url: url.absoluteString)
             }
-            finishedTab.refreshSnapshot()
+            // 只擷取目前可見分頁：背景分頁 webView 未渲染，
+            // 快照會是空白並覆蓋掉好圖（run #26 卡片預覽空白）。
+            if finishedTab.id == selectedID {
+                finishedTab.refreshSnapshot()
+            }
             self.applySettings(to: finishedTab)
         }
         tab.onScroll = { [weak self] tabID, offset in

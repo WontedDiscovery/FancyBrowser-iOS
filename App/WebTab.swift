@@ -239,6 +239,27 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
             }
           }
         }
+        // elementsFromPoint 取樣在 contentInset.top 變大後可能打不到
+        // fixed 底部欄（rect 落在 innerHeight 之下，run #26 fixedtest
+        // 證實偵測失效、紅色導航沉到螢幕底），所以再掃候選元素：
+        // 先常見導航容器，再全文件掃描（rect 快速淘汰，數量有上限）。
+        if (!found) {
+          var cand = document.querySelectorAll(
+            'nav,footer,[role="navigation"],[role="tablist"],' +
+            'ytm-pivot-bar-renderer,[class*="bottom"],[class*="tabbar"],' +
+            '[class*="pivot"],[class*="nav"]');
+          for (var c = 0; c < cand.length && !found; c++) {
+            if (isBottomNav(cand[c], W, H)) found = true;
+          }
+        }
+        if (!found && document.body) {
+          var all = document.body.getElementsByTagName('*');
+          if (all.length <= 3500) {
+            for (var a = 0; a < all.length && !found; a++) {
+              if (isBottomNav(all[a], W, H)) found = true;
+            }
+          }
+        }
         if (found) { hits++; misses = 0; } else { misses++; hits = 0; }
         var state = hits >= 2 ? true : (misses >= 3 ? false : lastSent);
         if (state !== null && state !== lastSent) {
@@ -251,7 +272,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
       var timer = null;
       function schedule(){
         if (timer) return;
-        timer = setTimeout(function(){ timer = null; detect(); }, 300);
+        timer = setTimeout(function(){ timer = null; detect(); }, 600);
       }
       detect();
       var n = 0;

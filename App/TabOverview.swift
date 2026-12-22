@@ -169,8 +169,9 @@ struct TabOverviewView: View {
             DispatchQueue.main.async {
                 withAnimation { appeared = true }
             }
-            // 進總覽時更新所有分頁快照
-            for tab in store.tabs { tab.refreshSnapshot() }
+            // 不在進總覽時重擷所有分頁：底層頁面已隱藏、背景分頁
+            // 未渲染，擷到的空白圖會覆蓋好快照（run #26 證實）。
+            // 目前分頁快照已在開啟飛行前擷取，其他分頁用既有快照。
         }
         .alert("新增分頁群組", isPresented: $showNewGroup) {
             TextField("群組名稱", text: $newGroupName)
