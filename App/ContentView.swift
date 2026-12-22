@@ -32,7 +32,7 @@ struct ContentView: View {
                     .ignoresSafeArea()
                     .animation(.easeInOut(duration: 0.6), value: store.isPrivateMode)
 
-                pages(width: geo.size.width, topInset: geo.safeAreaInsets.top)
+                pages(width: geo.size.width, topInset: geo.safeAreaInsets.top, bottomSafe: geo.safeAreaInsets.bottom)
                     .ignoresSafeArea()
                     // 總覽開啟時底層頁面直接隱藏（快照飛行圖就是那一頁），
                     // 不讓網頁透出與總覽 UI 疊影；切換不帶淡化動畫。
@@ -225,14 +225,14 @@ struct ContentView: View {
         (store.barMini && !store.showOverview && !store.showSearch && !store.showMenu) ? 54 : 66
     }
 
-    private func pages(width: CGFloat, topInset: CGFloat) -> some View {
+    private func pages(width: CGFloat, topInset: CGFloat, bottomSafe: CGFloat) -> some View {
         ZStack {
             ForEach(Array(store.tabs.enumerated()), id: \.element.id) { index, tab in
                 let distance = index - store.selectedIndex
                 if abs(distance) <= 1 {
                     PageContainer(store: store, tab: tab, isNewTab: store.newTabZoomID == tab.id,
                                   topInset: topInset,
-                                  bottomAdditionalInset: bottomAdditionalInset) {
+                                  bottomAdditionalInset: bottomSafe + bottomAdditionalInset) {
                         store.searchText = tab.currentURL?.absoluteString ?? ""
                         withAnimation(.spring(response: 0.52, dampingFraction: 0.78)) {
                             store.showSearch = true
@@ -631,8 +631,15 @@ struct PageContainer: View {
             if tab.isStartPage {
                 StartPageView(store: store, tab: tab, topInset: topInset, onSearchTap: onSearchTap)
             } else {
+                // viewport 底緣停在工具列上方：網站 fixed 底部導航欄
+                // （YouTube 首頁/Shorts/個人中心）完整露出、不被玻璃列蓋住。
+                // 工具列後方鋪網頁底色，玻璃仍透出接近頁面的色調。
                 WebTabView(tab: tab, topInset: topInset + 8, bottomAdditionalInset: bottomAdditionalInset)
-                    .background(Color(uiColor: .systemBackground))
+                    .padding(.bottom, bottomAdditionalInset)
+                    .background(
+                        tab.isPrivate
+                            ? Color(red: 0.11, green: 0.11, blue: 0.12)
+                            : Color(uiColor: tab.underPageColor ?? .systemBackground))
             }
         }
         .scaleEffect(entered || reduceMotion ? 1 : 0.55, anchor: .bottomTrailing)

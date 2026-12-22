@@ -40,6 +40,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published var snapshot: UIImage?
     /// 尚未載入任何網頁（顯示起始頁）
     @Published var isStartPage = true
+    @Published var underPageColor: UIColor?
     @Published var groupID: UUID?
     @Published var pinned = false
 
@@ -232,6 +233,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     // MARK: KVO 狀態同步
 
     private func observeState() {
+        observations.append(webView.observe(\.underPageBackgroundColor, options: [.new]) { [weak self] webView, _ in
+            DispatchQueue.main.async { self?.underPageColor = webView.underPageBackgroundColor }
+        })
         observations.append(webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
             DispatchQueue.main.async { self?.progress = webView.estimatedProgress }
         })
@@ -420,14 +424,13 @@ struct WebTabView: UIViewRepresentable {
     }
 
     private func applyInsets(to webView: WKWebView) {
-        (webView as? FancyWebView)?.additionalBottomSafeInset = bottomAdditionalInset
-        // contentInset 與 safe area 分清：safe area 給網站 fixed 欄定位，
-        // contentInset 只負責讓一般內容捲到底時完整露出在工具列上方，
-        // 不額外留大片空白（= 總 safe bottom - 8 間距）。
-        let bottom = max(0, webView.safeAreaInsets.bottom - 8)
-        if abs(webView.scrollView.contentInset.bottom - bottom) > 0.5 {
-            webView.scrollView.contentInset.bottom = bottom
-            webView.scrollView.verticalScrollIndicatorInsets.bottom = bottom
+        // 版面 viewport 已在 PageContainer 縮到工具列上方，
+        // env(safe-area-inset-bottom) 歸零即可，網站 fixed 底部欄
+        // 會貼齊 viewport 底、完整坐在工具列上方。
+        (webView as? FancyWebView)?.additionalBottomSafeInset = 0
+        if abs(webView.scrollView.contentInset.bottom - 8) > 0.5 {
+            webView.scrollView.contentInset.bottom = 8
+            webView.scrollView.verticalScrollIndicatorInsets.bottom = 8
         }
         applyTopInset(to: webView)
     }
