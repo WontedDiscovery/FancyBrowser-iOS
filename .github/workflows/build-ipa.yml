@@ -120,7 +120,7 @@ jobs:
       - name: Publish IPA to GitHub Release
         run: |
           set -euo pipefail
-          NOTES=$(printf '%s\n\n%s' 'Argon 2.0.5 — 修復狀態列灰色塊：頂部 scroll edge 改為網頁底色同色＋邊界下方真模糊漸層淡出（Safari 式），不再是實色灰帶硬切；深/淺色與起始頁一併處理。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
+          NOTES=$(printf '%s\n\n%s' 'Argon 2.0.5 — 修復狀態列灰色塊：頂部 scroll edge 改為網頁底色同色＋邊界下方漸層淡出（Safari 式），不再是實色灰帶硬切；深/淺色與起始頁一併處理。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa --clobber
             gh release edit "$RELEASE_TAG" --notes "$NOTES"
