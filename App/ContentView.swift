@@ -597,19 +597,22 @@ struct ContentView: View {
             // 驗證網站 fixed 底部欄完整坐在工具列上方
             let tab = store.selectedTab
             tab.isStartPage = false
+            tab.urlString = "https://fixedtest.example/"
             tab.webView.loadHTMLString("""
             <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
             <style>body{margin:0;font-family:-apple-system;background:#111;color:#fff}
             .nav{position:fixed;left:0;right:0;bottom:0;height:56px;background:#c00;color:#fff;
-            display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700}
+            display:flex;align-items:center;justify-content:space-around;font-size:18px;font-weight:700}
+            .nav a{color:#fff;text-decoration:none}
             .sp{height:160vh;padding:80px 24px}</style></head>
-            <body><div class="sp">Fixed bottom bar test<div id="info"></div></div><script>function u(){var r=document.querySelector(".nav").getBoundingClientRect();document.getElementById("info").textContent="innerH="+innerHeight+" outerH="+outerHeight+" clientH="+document.documentElement.clientHeight+" navTop="+r.top+" navBot="+r.bottom}addEventListener("resize",u);setTimeout(u,500);setTimeout(u,2000)</script><div class="nav">SITE BOTTOM NAV</div></body></html>
+            <body><div class="sp">Fixed bottom bar test<div id="info"></div></div><script>function u(){var r=document.querySelector(".nav").getBoundingClientRect();document.getElementById("info").textContent="innerH="+innerHeight+" outerH="+outerHeight+" clientH="+document.documentElement.clientHeight+" navTop="+r.top+" navBot="+r.bottom}addEventListener("resize",u);setTimeout(u,500);setTimeout(u,2000)</script><div class="nav"><a href="#">Home</a><a href="#">Shorts</a><a href="#">Subs</a><a href="#">You</a></div></body></html>
             """, baseURL: nil)
         } else if args.contains("-bottomend") {
             // 一般網站全幅＋捲到底＋迷你膠囊：最後一行完整在膠囊上方，
             // 內容延伸到玻璃底下（無灰色保留帶）
             let tab = store.selectedTab
             tab.isStartPage = false
+            tab.urlString = "https://bottomend.example/"
             tab.webView.loadHTMLString("""
             <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
             <style>body{margin:0;font-family:-apple-system;background:#123;color:#fff}

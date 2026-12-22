@@ -182,7 +182,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         if (el === document.body || el === document.documentElement) return false;
         var r = el.getBoundingClientRect();
         if (r.width < W * 0.9 || r.height < 36 || r.height > 120) return false;
-        if (Math.abs(r.bottom - H) > 6 || r.left > 10) return false;
+        // contentInset.top=8 讓 fixed 底緣落在 innerHeight+8，容許 +16
+        if (r.bottom - H < -6 || r.bottom - H > 16 || r.left > 10) return false;
         var cs = getComputedStyle(el);
         if (cs.position !== 'fixed' && cs.position !== 'sticky') return false;
         if (cs.display === 'none' || cs.visibility === 'hidden' ||
