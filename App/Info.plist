@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh-Hant</string>
 	<key>CFBundleDisplayName</key>
-	<string>流光瀏覽器</string>
+	<string>Argon</string>
 	<key>CFBundleExecutable</key>
 	<string>FancyBrowser</string>
 	<key>CFBundleIdentifier</key>
@@ -73,8 +73,8 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>流光瀏覽器需要相機來掃描 QR Code 並開啟連結。</string>
+	<string>Argon 需要相機來掃描 QR Code 並開啟連結。</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>流光瀏覽器使用 Face ID 來解鎖私密分頁。</string>
+	<string>Argon 使用 Face ID 來解鎖私密分頁。</string>
 </dict>
 </plist>

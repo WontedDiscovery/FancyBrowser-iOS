@@ -65,7 +65,7 @@ struct StartPageView: View {
                 .scaleEffect(appeared ? 1 : 0.5)
                 .opacity(appeared ? 1 : 0)
                 .animation(.spring(response: 0.55, dampingFraction: 0.6), value: appeared)
-            Text(tab.isPrivate ? "私密瀏覽" : "流光瀏覽器")
+            Text(tab.isPrivate ? "私密瀏覽" : "Argon")
                 .font(.system(size: 32, weight: .bold, design: .rounded))
                 .foregroundStyle(tab.isPrivate ? Color.white : Color.primary)
             Text(tab.isPrivate ? "這個分頁不會留下歷史與 Cookie" : "輕觸下方開始探索")

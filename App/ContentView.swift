@@ -556,7 +556,7 @@ struct ContentView: View {
         } else if args.contains("-search") {
             store.selectedTab.load(URL(string: "https://example.com")!)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                store.searchText = "流光"
+                store.searchText = "Argon"
                 withAnimation(.spring(response: 0.52, dampingFraction: 0.78)) {
                     store.showSearch = true
                 }

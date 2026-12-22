@@ -69,7 +69,7 @@ struct AuroraTheme: Identifiable {
     }
 
     static let all: [AuroraTheme] = [
-        AuroraTheme(id: "aurora", name: "流光",
+        AuroraTheme(id: "aurora", name: "Argon",
             light: [(0.62,0.78,1.00),(0.78,0.68,1.00),(1.00,0.78,0.88),
                     (0.55,0.92,0.95),(0.85,0.80,1.00),(1.00,0.85,0.70),
                     (0.70,0.85,1.00),(0.92,0.78,1.00),(0.65,0.95,0.90)],
@@ -286,9 +286,9 @@ struct SettingsSheet: View {
 
                 Section {
                     HStack {
-                        Text("流光瀏覽器")
+                        Text("Argon")
                         Spacer()
-                        Text("2.0.0").foregroundStyle(.secondary)
+                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "").foregroundStyle(.secondary)
                     }
                     .font(.footnote)
                 }

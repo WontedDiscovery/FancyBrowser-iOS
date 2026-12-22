@@ -1,9 +1,9 @@
-# 流光瀏覽器（FancyBrowser-iOS）
+# Argon（FancyBrowser-iOS）
 
 [![Build unsigned IPA](https://github.com/WontedDiscovery/FancyBrowser-iOS/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/WontedDiscovery/FancyBrowser-iOS/actions/workflows/build-ipa.yml)
 
 原生 iOS 26 瀏覽器，SwiftUI + WKWebView，主打 Liquid Glass 真形變過渡動畫。
-顯示名「流光瀏覽器」，bundle id `com.wonteddiscovery.fancybrowser`，繁體中文介面。版本 2.0.0。
+顯示名「Argon」（原流光瀏覽器，2.0.2 改名；bundle id 不變可覆蓋安裝保留資料），bundle id `com.wonteddiscovery.fancybrowser`，繁體中文介面。版本 2.0.0。
 
 ## 功能
 
