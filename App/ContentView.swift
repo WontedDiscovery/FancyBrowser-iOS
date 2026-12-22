@@ -957,7 +957,8 @@ final class TopBlurUIView: UIVisualEffectView {
         gradientMask.startPoint = CGPoint(x: 0.5, y: 0)
         gradientMask.endPoint = CGPoint(x: 0.5, y: 1)
         layer.mask = gradientMask
-        applyVariableBlurIfAvailable()
+        // backdrop subview 在 init 當下可能還不存在（run #30 證實
+        // init 套用沒生效、截圖與 material 版相同），layout 時重試。
     }
 
     @available(*, unavailable)
@@ -981,6 +982,7 @@ final class TopBlurUIView: UIVisualEffectView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if variableBlurFilter == nil { applyVariableBlurIfAvailable() }
         gradientMask.frame = bounds
         guard let filter = variableBlurFilter,
               bounds.width > 0, bounds.height > 0,
