@@ -602,7 +602,7 @@ struct ContentView: View {
             .nav{position:fixed;left:0;right:0;bottom:0;height:56px;background:#c00;color:#fff;
             display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700}
             .sp{height:160vh;padding:80px 24px}</style></head>
-            <body><div class="sp">Fixed bottom bar test</div><div class="nav">SITE BOTTOM NAV</div></body></html>
+            <body><div class="sp">Fixed bottom bar test<div id="info"></div></div><script>function u(){document.getElementById("info").textContent="innerH="+innerHeight+" vvH="+(visualViewport?visualViewport.height:-1)+" dpr="+devicePixelRatio}addEventListener("resize",u);setTimeout(u,500);setTimeout(u,2000)</script><div class="nav">SITE BOTTOM NAV</div></body></html>
             """, baseURL: nil)
         } else if args.contains("-youtube") {
             // 驗證網站 fixed 底部導航欄坐在工具列上方不被蓋住
@@ -646,12 +646,7 @@ struct PageContainer: View {
                 // viewport 底緣停在工具列上方：網站 fixed 底部導航欄
                 // （YouTube 首頁/Shorts/個人中心）完整露出、不被玻璃列蓋住。
                 // 工具列後方鋪網頁底色，玻璃仍透出接近頁面的色調。
-                GeometryReader { geo in
-                    WebTabView(tab: tab, topInset: topInset + 8, bottomAdditionalInset: bottomAdditionalInset)
-                        .frame(width: geo.size.width,
-                               height: max(0, geo.size.height - bottomAdditionalInset))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                }
+                WebTabView(tab: tab, topInset: topInset + 8, bottomAdditionalInset: bottomAdditionalInset)
                     .background(
                         tab.isPrivate
                             ? Color(red: 0.11, green: 0.11, blue: 0.12)

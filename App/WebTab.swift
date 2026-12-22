@@ -425,13 +425,13 @@ struct WebTabView: UIViewRepresentable {
     }
 
     private func applyInsets(to webView: WKWebView) {
-        // 版面 viewport 已在 PageContainer 縮到工具列上方，
-        // env(safe-area-inset-bottom) 歸零即可，網站 fixed 底部欄
-        // 會貼齊 viewport 底、完整坐在工具列上方。
+        // WKWebView 的 fixed 底部元素錨定在 contentInset 調整後的
+        // 版面 viewport：contentInset.bottom = 工具列總高時，
+        // 網站 fixed 底部欄完整坐在工具列上方（Safari 同理）。
         (webView as? FancyWebView)?.additionalBottomSafeInset = 0
-        if abs(webView.scrollView.contentInset.bottom - 8) > 0.5 {
-            webView.scrollView.contentInset.bottom = 8
-            webView.scrollView.verticalScrollIndicatorInsets.bottom = 8
+        if abs(webView.scrollView.contentInset.bottom - bottomAdditionalInset) > 0.5 {
+            webView.scrollView.contentInset.bottom = bottomAdditionalInset
+            webView.scrollView.verticalScrollIndicatorInsets.bottom = bottomAdditionalInset
         }
         applyTopInset(to: webView)
     }
