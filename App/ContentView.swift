@@ -762,7 +762,7 @@ struct ContentView: View {
         } else if args.contains("-wiki") {
             // 真 Wikipedia 長文捲動：對照 Ian 參考圖的狀態列模糊
             let tab = store.selectedTab
-            tab.load(URL(string: "https://zh.m.wikipedia.org/zh-hant/%E7%B6%AD%E5%9F%BA%E7%99%BE%E7%A7%91")!)
+            tab.load(URL(string: "https://en.m.wikipedia.org/wiki/Wikipedia")!)
             DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) {
                 tab.webView.evaluateJavaScript(
                     "window.scrollTo(0, 900)",
@@ -826,11 +826,11 @@ struct ContentView: View {
                         }
                       }
                       var d=document.createElement('div');
-                      d.style.cssText='position:fixed;top:110px;left:0;right:0;'+
+                      d.style.cssText='position:fixed;top:200px;left:0;right:0;'+
                         'background:yellow;color:#000;font-size:11px;z-index:2147483647;'+
                         'white-space:pre-wrap;padding:6px';
                       d.textContent=out.slice(0,14).join('\n');
-                      document.body.appendChild(d);
+                      d.id='ytprobe';document.body.appendChild(d);setInterval(function(){if(!document.getElementById('ytprobe'))document.body.appendChild(d);},1000);
                     })()
                     """, completionHandler: nil)
                 }
@@ -938,7 +938,7 @@ final class TopBlurUIView: UIVisualEffectView {
     private let gradientMask = CAGradientLayer()
 
     init() {
-        super.init(effect: UIBlurEffect(style: .systemThinMaterial))
+        super.init(effect: UIBlurEffect(style: .systemUltraThinMaterial))
         isUserInteractionEnabled = false
         gradientMask.colors = [
             UIColor.black.withAlphaComponent(1).cgColor,
