@@ -887,15 +887,17 @@ struct PageContainer: View {
                         WebTabView(tab: tab, topInset: topInset + 8,
                                    bottomAdditionalInset: tab.hasSiteBottomBar
                                        ? 0 : bottomAdditionalInset)
-                            // 網站自帶底部欄時 frame 再多內縮 topInset+8：
-                            // contentInset.top 把 fixed 底部欄往下推同等
-                            // 距離（run #33 fixedtest navBot=825、紅線只
-                            // 露在工具列上緣），多縮這段讓底部欄完整
-                            // 坐在工具列上方。
+                            // 網站自帶底部欄時 frame 再多內縮 30：
+                            // contentInset.top 把 fixed 底部欄往下推
+                            // （run #33 fixedtest navBot=825、紅線只露
+                            // 在工具列上緣；多縮 topInset+8=55 又變
+                            // navBot=689、底部欄上方留 55 空隙，run
+                            // #34），30 是兩次實測校準值，讓底部欄
+                            // 完整坐在工具列上方。
                             .frame(width: geo.size.width,
                                    height: max(0, geo.size.height
                                        - (tab.hasSiteBottomBar
-                                           ? bottomAdditionalInset + topInset + 8 : 0)))
+                                           ? bottomAdditionalInset + 30 : 0)))
                             .animation(Anim.morphFast, value: tab.hasSiteBottomBar)
                         Spacer(minLength: 0)
                     }
