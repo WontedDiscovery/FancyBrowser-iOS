@@ -762,7 +762,7 @@ struct ContentView: View {
         } else if args.contains("-wiki") {
             // 真 Wikipedia 長文捲動：對照 Ian 參考圖的狀態列模糊
             let tab = store.selectedTab
-            tab.load(URL(string: "https://zh.m.wikipedia.org/wiki/%E7%B6%AD%E5%9F%BA%E7%99%BE%E7%A7%91")!)
+            tab.load(URL(string: "https://zh.m.wikipedia.org/zh-hant/%E7%B6%AD%E5%9F%BA%E7%99%BE%E7%A7%91")!)
             DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) {
                 tab.webView.evaluateJavaScript(
                     "window.scrollTo(0, 900)",
@@ -803,9 +803,38 @@ struct ContentView: View {
         } else if args.contains("-google") {
             // 一般網站全幅延伸到玻璃列底下（無灰色保留帶）
             store.selectedTab.load(URL(string: "https://www.google.com/search?q=argon")!)
-        } else if args.contains("-youtube") {
+        } else if args.contains("-youtube") || args.contains("-ytprobe") {
             // 驗證網站 fixed 底部導航欄坐在工具列上方不被蓋住
-            store.selectedTab.load(URL(string: "https://m.youtube.com")!)
+            let tab = store.selectedTab
+            tab.load(URL(string: "https://m.youtube.com")!)
+            if args.contains("-ytprobe") {
+                // 探針：列出底部候選元素的 rect/position，注入黃色 overlay
+                DispatchQueue.main.asyncAfter(deadline: .now() + 9.0) {
+                    tab.webView.evaluateJavaScript("""
+                    (function(){
+                      var out=['innerH='+window.innerHeight+' clientH='+
+                        document.documentElement.clientHeight];
+                      var all=document.body.getElementsByTagName('*');
+                      for(var i=0;i<all.length;i++){
+                        var el=all[i],r=el.getBoundingClientRect();
+                        if(r.width>300&&r.height>=28&&r.height<=130&&r.bottom>560){
+                          var st=getComputedStyle(el);
+                          out.push(el.tagName+'.'+String(el.className).slice(0,40)+
+                            ' top='+Math.round(r.top)+' bot='+Math.round(r.bottom)+
+                            ' h='+Math.round(r.height)+' pos='+st.position+
+                            ' disp='+st.display+' vis='+st.visibility);
+                        }
+                      }
+                      var d=document.createElement('div');
+                      d.style.cssText='position:fixed;top:110px;left:0;right:0;'+
+                        'background:yellow;color:#000;font-size:11px;z-index:2147483647;'+
+                        'white-space:pre-wrap;padding:6px';
+                      d.textContent=out.slice(0,14).join('\n');
+                      document.body.appendChild(d);
+                    })()
+                    """, completionHandler: nil)
+                }
+            }
         } else if args.contains("-web") {
             store.selectedTab.load(URL(string: "https://example.com")!)
         }
@@ -895,24 +924,38 @@ struct PageContainer: View {
 /// 往下漸漸透明到狀態列下緣下方 28pt，內容透出但糊掉，
 /// 不是底色漸層洗白、也不是灰色塊。深/淺色由 material 自動適應。
 struct TopBlurView: UIViewRepresentable {
-    func makeUIView(context: Context) -> UIVisualEffectView {
-        let view = UIVisualEffectView(
-            effect: UIBlurEffect(style: .systemUltraThinMaterial))
-        view.isUserInteractionEnabled = false
-        let mask = CAGradientLayer()
-        mask.colors = [
+    func makeUIView(context: Context) -> TopBlurUIView {
+        TopBlurUIView()
+    }
+
+    func updateUIView(_ uiView: TopBlurUIView, context: Context) {}
+}
+
+/// mask frame 必須在 layoutSubviews 同步：makeUIView/updateUIView
+/// 當下 bounds 還是 zero，mask frame 為零會讓整個 blur 不見
+/// （run #27 證實：狀態列下文字仍銳利）。
+final class TopBlurUIView: UIVisualEffectView {
+    private let gradientMask = CAGradientLayer()
+
+    init() {
+        super.init(effect: UIBlurEffect(style: .systemThinMaterial))
+        isUserInteractionEnabled = false
+        gradientMask.colors = [
             UIColor.black.withAlphaComponent(1).cgColor,
             UIColor.black.withAlphaComponent(0.92).cgColor,
             UIColor.black.withAlphaComponent(0).cgColor
         ]
-        mask.locations = [0, 0.55, 1]
-        mask.startPoint = CGPoint(x: 0.5, y: 0)
-        mask.endPoint = CGPoint(x: 0.5, y: 1)
-        view.layer.mask = mask
-        return view
+        gradientMask.locations = [0, 0.55, 1]
+        gradientMask.startPoint = CGPoint(x: 0.5, y: 0)
+        gradientMask.endPoint = CGPoint(x: 0.5, y: 1)
+        layer.mask = gradientMask
     }
 
-    func updateUIView(_ uiView: UIVisualEffectView, context: Context) {
-        uiView.layer.mask?.frame = uiView.bounds
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        gradientMask.frame = bounds
     }
 }

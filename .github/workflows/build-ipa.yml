@@ -252,6 +252,7 @@ jobs:
           shoot screenshot-tabs-dark.png 10 -tabs
           shoot screenshot-tabsclose-dark.png 9 -tabsclose
           shoot screenshot-youtube-dark.png 12 -youtube
+          shoot screenshot-ytprobe-dark.png 14 -ytprobe
           shoot screenshot-fixedtest-dark.png 7 -fixedtest
           shoot screenshot-bottomend-dark.png 9 -bottomend
           shoot screenshot-google-dark.png 10 -google
@@ -278,15 +279,15 @@ jobs:
             echo "-- describe point at X center (163,295)"
             axe describe-ui --point 163,295 --udid "$UDID" || true
             echo "-- tap X #1 by coordinates (expect 2 tabs -> 1, stay in overview)"
-            axe tap -x 163 -y 295 --udid "$UDID" || echo "::warning::axe tap X #1 failed"
+            axe --output json tap --tap-style physical -x 163 -y 295 --udid "$UDID" || axe tap --semantic-press --input-mode selected --id closeTabButton --udid "$UDID" || echo "::warning::axe tap X #1 failed"
             sleep 2
             xcrun simctl io "$UDID" screenshot screenshot-xtap1.png || true
             echo "-- tap X #2 by coordinates (expect last tab -> fresh start page)"
-            axe tap -x 163 -y 295 --udid "$UDID" || echo "::warning::axe tap X #2 failed"
+            axe --output json tap --tap-style physical -x 163 -y 295 --udid "$UDID" || axe tap --semantic-press --input-mode selected --id closeTabButton --udid "$UDID" || echo "::warning::axe tap X #2 failed"
             sleep 2
             xcrun simctl io "$UDID" screenshot screenshot-xtap2.png || true
             echo "-- tap tabs button by coordinates (expect overview, capture mid-flight)"
-            axe tap -x 348 -y 778 --udid "$UDID" || echo "::warning::axe tap tabsButton failed"
+            axe --output json tap --tap-style physical -x 348 -y 778 --udid "$UDID" || axe tap --semantic-press --input-mode selected --id tabsButton --udid "$UDID" || echo "::warning::axe tap tabsButton failed"
             sleep 0.3
             xcrun simctl io "$UDID" screenshot screenshot-overviewflight-axe.png || true
             sleep 2
