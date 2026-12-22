@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 40
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: v2.0.1
+      RELEASE_TAG: v2.0.2
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -120,17 +120,15 @@ jobs:
       - name: Publish IPA to GitHub Release
         run: |
           set -euo pipefail
-          NOTES="流光瀏覽器 2.0.1 — 修復實機回報：底部列三個玻璃元件不再黏連（像 Safari 分開）、搜尋建議面板與搜尋欄分開且取消按鈕完整可見、起始頁標題不再與狀態列重疊、網頁內容避開狀態列並加 Safari 式頂部模糊遮罩。
+          NOTES="流光瀏覽器 2.0.2 — 修復實機影片回報：分頁總覽進出不再疊影破圖（不透明背景、快照精準落入卡片預覽並交叉淡出、底層頁面隱藏）、分頁卡叉叉按了沒反應（手勢重構、44pt 觸控區、關最後一分頁回起始頁）、網頁頂部與狀態列間距加大並加強模糊遮罩。
 
-          ⚠️ 這是 unsigned IPA，不能直接安裝。請用 AltStore / SideStore 等側載工具簽名後安裝（需要 iOS 26 以上）。
-
-          Build: ${{ github.sha }} (run #${{ github.run_number }})"
+⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa --clobber
             gh release edit "$RELEASE_TAG" --notes "$NOTES"
           else
             gh release create "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa \
-              --title "流光瀏覽器 2.0.1" --notes "$NOTES"
+              --title "流光瀏覽器 2.0.2" --notes "$NOTES"
           fi
           gh release view "$RELEASE_TAG" --json url,assets \
             --jq '.url, (.assets[] | "\(.name) \(.size) bytes \(.url)")'
@@ -243,6 +241,10 @@ jobs:
           shoot screenshot-reader.png 9 -reader
           shoot screenshot-privacy.png 8 -privacy
           shoot screenshot-web.png 8 -web
+          xcrun simctl ui "$UDID" appearance dark || true
+          shoot screenshot-tabs-dark.png 10 -tabs
+          shoot screenshot-tabsclose-dark.png 9 -tabsclose
+          xcrun simctl ui "$UDID" appearance light || true
           ls -lh screenshot-*.png 2>/dev/null || echo "::warning::no screenshots produced"
           exit "$STATUS"
 

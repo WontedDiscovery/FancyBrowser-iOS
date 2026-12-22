@@ -8,6 +8,14 @@ struct CardFrameKey: PreferenceKey {
     }
 }
 
+/// 分頁卡片預覽區在根座標系的位置，飛行動畫精準落入預覽區（不含標題列）。
+struct CardPreviewFrameKey: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
 /// 分頁總覽：網格卡片 stagger 彈入、滑動關閉（旋轉飛出）、長按選單。
 struct TabOverviewView: View {
     @ObservedObject var store: BrowserStore
@@ -48,7 +56,8 @@ struct TabOverviewView: View {
                 .animation(.easeInOut(duration: 0.55), value: store.isPrivateMode)
 
             AuroraBackground(isPrivate: store.isPrivateMode, theme: store.settings.theme)
-                .opacity(0.55)
+                .opacity(0.32)
+                .allowsHitTesting(false)
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 18) {
@@ -71,6 +80,8 @@ struct TabOverviewView: View {
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(.tertiary)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(PressableStyle(haptic: nil))
                         }
@@ -111,7 +122,7 @@ struct TabOverviewView: View {
                                 Label("新群組", systemImage: "plus")
                                     .font(.subheadline.weight(.semibold))
                                     .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
+                                    .padding(.vertical, 11)
                             }
                             .buttonStyle(PressableStyle())
                             .glassEffect(.regular.interactive(), in: Capsule())
@@ -176,7 +187,7 @@ struct TabOverviewView: View {
                     .foregroundStyle(selected ? Color.white : Color.primary)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.vertical, 11)
             .contentShape(Capsule())
         }
         .buttonStyle(PressableStyle())
@@ -199,37 +210,58 @@ struct TabCardView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 標題列
-            HStack(spacing: 7) {
-                if let url = tab.currentURL {
-                    FaviconView(urlString: url.absoluteString, size: 20, cornerRadius: 6,
-                                allowRemote: !tab.isPrivate)
-                } else {
-                    Image(systemName: tab.isPrivate ? "eye.slash.fill" : "sparkles")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(tab.isPrivate ? Color.purple : Color.blue)
-                        .frame(width: 20, height: 20)
+            // 標題列：標題區與叉叉是兩個獨立 Button，互不攔截。
+            // （舊版整卡 onTapGesture+DragGesture+contextMenu 疊在一起，
+            //   實機上叉叉與整卡點擊都被手勢吃掉、按了沒反應。）
+            HStack(spacing: 0) {
+                Button {
+                    guard !isFlyingOut else { return }
+                    onSelect()
+                } label: {
+                    HStack(spacing: 7) {
+                        if let url = tab.currentURL {
+                            FaviconView(urlString: url.absoluteString, size: 20, cornerRadius: 6,
+                                        allowRemote: !tab.isPrivate)
+                        } else {
+                            Image(systemName: tab.isPrivate ? "eye.slash.fill" : "sparkles")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(tab.isPrivate ? Color.purple : Color.blue)
+                                .frame(width: 20, height: 20)
+                        }
+                        Text(tab.displayTitle)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .foregroundStyle(Color.primary)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                Text(tab.displayTitle)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .foregroundStyle(Color.primary)
-                Spacer()
+                .buttonStyle(.plain)
+
                 Button {
                     flyOutAndClose()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .frame(width: 24, height: 24)
-                        .background(Color.primary.opacity(0.09), in: Circle())
-                        .contentShape(Circle())
+                        .font(.system(size: 11, weight: .bold))
+                        .frame(width: 26, height: 26)
+                        .background(Color.primary.opacity(0.10), in: Circle())
+                        // 視覺 26pt、觸控區 44pt
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(PressableStyle())
+                .accessibilityLabel("關閉分頁")
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.leading, 10)
+            .padding(.trailing, 2)
+            .padding(.vertical, 2)
 
-            // 頁面預覽
+            // 頁面預覽（整塊是選取 Button，長按選單只掛在預覽上）
+            Button {
+                guard !isFlyingOut else { return }
+                onSelect()
+            } label: {
             ZStack {
                 if let snapshot = tab.snapshot {
                     Image(uiImage: snapshot)
@@ -280,6 +312,18 @@ struct TabCardView: View {
             }
             .frame(height: 210)
             .clipped()
+            // 飛行中只藏預覽圖，卡片外框/標題留著當落點，不產生雙重影像
+            .opacity(isHiddenForFlight ? 0 : 1)
+            .background {
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: CardPreviewFrameKey.self,
+                        value: [tab.id: geo.frame(in: .named("root"))])
+                }
+            }
+            }
+            .buttonStyle(.plain)
+            .contextMenu { cardContextMenu }
         }
         .background(Color(uiColor: .systemBackground))
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -301,8 +345,7 @@ struct TabCardView: View {
                     }
             }
         }
-        .opacity(isHiddenForFlight ? 0 : 1)
-        // 飛行中隱藏的卡片不可點/拖
+        // 飛行中的卡片不可點/拖
         .allowsHitTesting(!isHiddenForFlight)
         .offset(dragOffset)
         .rotationEffect(.degrees(Double(dragOffset.width) / 22))
@@ -311,14 +354,12 @@ struct TabCardView: View {
             axis: (x: 0, y: 1, z: 0),
             perspective: 0.55)
         .scaleEffect(isFlyingOut ? 0.85 : 1)
-        .onTapGesture {
-            guard !isFlyingOut else { return }
-            onSelect()
-        }
-        .gesture(
-            DragGesture(minimumDistance: 18)
+        // 拖曳用 simultaneousGesture：不攔截叉叉/選取 Button 的點擊，
+        // 水平滑超過門檻才關閉；垂直捲動交給總覽 ScrollView。
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
                 .onChanged { value in
-                    // 以水平滑動為主，垂直阻尼，避免跟捲動打架
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
                     dragOffset = CGSize(
                         width: value.translation.width,
                         height: value.translation.height * 0.35)
@@ -328,70 +369,73 @@ struct TabCardView: View {
                     let velocity = value.predictedEndTranslation.width - dx
                     if abs(dx) > 95 || abs(velocity) > 220 {
                         flyOutAndClose(direction: dx >= 0 ? 1 : -1)
-                    } else {
+                    } else if dragOffset != .zero {
                         withAnimation(.spring(response: 0.42, dampingFraction: 0.72)) {
                             dragOffset = .zero
                         }
                     }
                 }
         )
-        .contextMenu {
+    }
+
+    @ViewBuilder
+    private var cardContextMenu: some View {
+        Button {
+            store.togglePin(tab)
+        } label: {
+            Label(tab.pinned ? "取消釘選" : "釘選分頁",
+                  systemImage: tab.pinned ? "pin.slash" : "pin")
+        }
+        Menu {
             Button {
-                store.togglePin(tab)
+                store.moveTab(tab, toGroup: nil)
             } label: {
-                Label(tab.pinned ? "取消釘選" : "釘選分頁",
-                      systemImage: tab.pinned ? "pin.slash" : "pin")
+                Label("無群組", systemImage: tab.groupID == nil ? "checkmark" : "tray")
             }
-            Menu {
+            ForEach(store.groups) { group in
                 Button {
-                    store.moveTab(tab, toGroup: nil)
+                    store.moveTab(tab, toGroup: group.id)
                 } label: {
-                    Label("無群組", systemImage: tab.groupID == nil ? "checkmark" : "tray")
+                    Label(group.name, systemImage: tab.groupID == group.id ? "checkmark" : "folder")
                 }
-                ForEach(store.groups) { group in
-                    Button {
-                        store.moveTab(tab, toGroup: group.id)
-                    } label: {
-                        Label(group.name, systemImage: tab.groupID == group.id ? "checkmark" : "folder")
-                    }
-                }
-            } label: {
-                Label("移動到群組", systemImage: "folder")
             }
+        } label: {
+            Label("移動到群組", systemImage: "folder")
+        }
+        Button {
+            store.duplicateTab(tab)
+        } label: {
+            Label("複製分頁", systemImage: "plus.square.on.square")
+        }
+        Button {
+            withAnimation(Anim.morph) { store.closeOtherTabs(keeping: tab) }
+        } label: {
+            Label("關閉其他分頁", systemImage: "xmark.square")
+        }
+        Button(role: .destructive) {
+            withAnimation(Anim.morph) { store.closeAllTabs() }
+        } label: {
+            Label("關閉全部分頁", systemImage: "trash")
+        }
+        if let url = tab.currentURL {
             Button {
-                store.duplicateTab(tab)
+                store.toggleFavorite(title: tab.displayTitle, urlString: url.absoluteString)
             } label: {
-                Label("複製分頁", systemImage: "plus.square.on.square")
+                Label(store.isFavorite(urlString: url.absoluteString) ? "移除我的最愛" : "加入我的最愛",
+                      systemImage: "star")
             }
-            Button {
-                withAnimation(Anim.morph) { store.closeOtherTabs(keeping: tab) }
-            } label: {
-                Label("關閉其他分頁", systemImage: "xmark.square")
-            }
-            Button(role: .destructive) {
-                withAnimation(Anim.morph) { store.closeAllTabs() }
-            } label: {
-                Label("關閉全部分頁", systemImage: "trash")
-            }
-            if let url = tab.currentURL {
-                Button {
-                    store.toggleFavorite(title: tab.displayTitle, urlString: url.absoluteString)
-                } label: {
-                    Label(store.isFavorite(urlString: url.absoluteString) ? "移除我的最愛" : "加入我的最愛",
-                          systemImage: "star")
-                }
-            }
-            Button(role: .destructive) {
-                flyOutAndClose()
-            } label: {
-                Label("關閉分頁", systemImage: "xmark")
-            }
+        }
+        Button(role: .destructive) {
+            flyOutAndClose()
+        } label: {
+            Label("關閉分頁", systemImage: "xmark")
         }
     }
 
     private func flyOutAndClose(direction: CGFloat = 1) {
         guard !isFlyingOut else { return }
         isFlyingOut = true
+        let wasLastTab = store.tabs.count <= 1
         Haptics.tap(.medium)
         if cardCenter != .zero {
             store.triggerParticles(at: cardCenter)
@@ -402,6 +446,10 @@ struct TabCardView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) {
             withAnimation(.spring(response: 0.5, dampingFraction: 0.82)) {
                 store.closeTab(tab)
+                // 關掉最後一個分頁：照 Safari 回到新分頁起始頁，不留在總覽
+                if wasLastTab {
+                    store.showOverview = false
+                }
             }
         }
     }

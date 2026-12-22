@@ -7,6 +7,9 @@ struct ContentView: View {
 
     @State private var pageDragOffset: CGFloat = 0
     @State private var cardFrames: [UUID: CGRect] = [:]
+    @State private var cardPreviewFrames: [UUID: CGRect] = [:]
+    @State private var flyOpacity: Double = 1
+    @State private var isClosingOverview = false
     @State private var flyImage: UIImage?
     @State private var flyFrame: CGRect = .zero
     @State private var flyCorner: CGFloat = 0
@@ -31,6 +34,10 @@ struct ContentView: View {
 
                 pages(width: geo.size.width, topInset: geo.safeAreaInsets.top)
                     .ignoresSafeArea()
+                    // 總覽開啟時底層頁面直接隱藏（快照飛行圖就是那一頁），
+                    // 不讓網頁透出與總覽 UI 疊影；切換不帶淡化動畫。
+                    .opacity(store.showOverview ? 0 : 1)
+                    .animation(nil, value: store.showOverview)
 
                 // Safari 式頂部 scroll edge 遮罩：捲動內容進到狀態列區域時
                 // 模糊淡出，時間/訊號/電量永遠清晰，不與網頁文字重疊。
@@ -42,7 +49,8 @@ struct ContentView: View {
                         store: store,
                         flyingTabID: flyingTabID,
                         onSelect: { tab in selectFromOverview(tab, screenSize: geo.size) })
-                        .transition(.opacity)
+                        // 背景不透明、立即出現（Safari 式），不做整頁淡入疊影
+                        .transition(reduceMotion ? .opacity : .identity)
                         .zIndex(2)
                 }
 
@@ -69,6 +77,7 @@ struct ContentView: View {
                     Image(uiImage: flyImage)
                         .resizable()
                         .scaledToFill()
+                        .opacity(flyOpacity)
                         .frame(width: flyFrame.width, height: flyFrame.height)
                         .clipShape(RoundedRectangle(cornerRadius: flyCorner, style: .continuous))
                         .shadow(color: .black.opacity(0.28), radius: 24, y: 12)
@@ -145,6 +154,9 @@ struct ContentView: View {
             .coordinateSpace(name: "root")
             .onPreferenceChange(CardFrameKey.self) { frames in
                 cardFrames = frames
+            }
+            .onPreferenceChange(CardPreviewFrameKey.self) { frames in
+                cardPreviewFrames = frames
             }
         }
         .preferredColorScheme(store.isPrivateMode ? .dark : nil)
@@ -241,11 +253,11 @@ struct ContentView: View {
                 LinearGradient(
                     colors: [(store.isPrivateMode
                         ? Color(red: 0.11, green: 0.11, blue: 0.12)
-                        : Color(uiColor: .systemBackground)).opacity(0.55),
+                        : Color(uiColor: .systemBackground)).opacity(0.78),
                              Color.clear],
                     startPoint: .top, endPoint: .bottom)
             }
-            .frame(height: topInset + 42)
+            .frame(height: topInset + 58)
             .mask(
                 LinearGradient(
                     stops: [
@@ -287,20 +299,23 @@ struct ContentView: View {
     // MARK: - 分頁總覽開關（目前頁縮小飛入網格 / 卡片放大回全屏）
 
     private func openOverview(screenSize: CGSize) {
+        guard !store.showOverview else { return }
         let tab = store.selectedTab
         tab.refreshSnapshot(force: true)
         Haptics.tap(.light)
         flyGeneration += 1
         let generation = flyGeneration
+        isClosingOverview = false
         if !reduceMotion, let snapshot = tab.snapshot {
             flyingTabID = tab.id
             flyImage = snapshot
+            flyOpacity = 1
             flyFrame = CGRect(origin: .zero, size: screenSize)
             flyCorner = 0
             withAnimation(Anim.morph) {
                 store.showOverview = true
             }
-            // 等卡片版面完成、拿到目標位置後飛過去
+            // 等卡片版面完成、拿到預覽區位置後飛過去
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
                 flyToCard(tabID: tab.id, attempt: 0, generation: generation)
             }
@@ -316,15 +331,21 @@ struct ContentView: View {
     private func flyToCard(tabID: UUID, attempt: Int, generation: Int) {
         // 已被新一次飛行/關閉取代就放棄，不跟新動畫打架
         guard generation == flyGeneration, store.showOverview else { return }
-        if let target = cardFrames[tabID], target.width > 10 {
-            withAnimation(.spring(response: 0.58, dampingFraction: 0.82)) {
+        if let target = cardPreviewFrames[tabID] ?? cardFrames[tabID], target.width > 10 {
+            withAnimation(.spring(response: 0.58, dampingFraction: 0.86)) {
                 flyFrame = target
-                flyCorner = 22
+                flyCorner = 18
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.62) {
+            // 落點後與卡片預覽交叉淡出，不突然消失造成跳動/雙影
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.50) {
+                guard generation == flyGeneration else { return }
+                flyingTabID = nil
+                withAnimation(.easeOut(duration: 0.16)) { flyOpacity = 0 }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.70) {
                 if generation == flyGeneration {
-                    flyingTabID = nil
                     flyImage = nil
+                    flyOpacity = 1
                 }
             }
         } else if attempt < 6 {
@@ -334,45 +355,57 @@ struct ContentView: View {
         } else {
             flyingTabID = nil
             flyImage = nil
+            flyOpacity = 1
         }
     }
 
     private func selectFromOverview(_ tab: BrowserTab, screenSize: CGSize) {
+        guard store.showOverview, !isClosingOverview else { return }
         Haptics.tap(.light)
         flyGeneration += 1
         let generation = flyGeneration
-        if !reduceMotion, let snapshot = tab.snapshot, let frame = cardFrames[tab.id], frame.width > 10 {
+        isClosingOverview = true
+        let sourceFrame = cardPreviewFrames[tab.id] ?? cardFrames[tab.id]
+        if !reduceMotion, let snapshot = tab.snapshot, let frame = sourceFrame, frame.width > 10 {
             flyingTabID = tab.id
             flyImage = snapshot
+            flyOpacity = 1
             flyFrame = frame
-            flyCorner = 22
+            flyCorner = 18
             store.selectTab(tab)
             DispatchQueue.main.async {
                 guard generation == flyGeneration else { return }
-                withAnimation(.spring(response: 0.56, dampingFraction: 0.84)) {
+                withAnimation(.spring(response: 0.56, dampingFraction: 0.86)) {
                     flyFrame = CGRect(origin: .zero, size: screenSize)
                     flyCorner = 0
                 }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
+            // 快照接近全屏時才移除總覽，底層頁面在快照下出現，不疊影
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.40) {
                 guard generation == flyGeneration else { return }
-                withAnimation(.easeOut(duration: 0.18)) {
-                    store.showOverview = false
-                }
+                store.showOverview = false
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.64) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.56) {
+                guard generation == flyGeneration else { return }
+                withAnimation(.easeOut(duration: 0.16)) { flyOpacity = 0 }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.76) {
                 if generation == flyGeneration {
                     flyingTabID = nil
                     flyImage = nil
+                    flyOpacity = 1
+                    isClosingOverview = false
                 }
             }
         } else {
             flyingTabID = nil
             flyImage = nil
+            flyOpacity = 1
             store.selectTab(tab)
             withAnimation(reduceMotion ? Anim.reduced : Anim.morph) {
                 store.showOverview = false
             }
+            isClosingOverview = false
         }
     }
 
@@ -487,7 +520,22 @@ struct ContentView: View {
 
     private func handleLaunchArguments() {
         let args = ProcessInfo.processInfo.arguments
-        if args.contains("-tabs") {
+        if args.contains("-tabsclose") {
+            store.selectedTab.load(URL(string: "https://example.com")!)
+            _ = store.newTab(isPrivate: false, url: URL(string: "https://www.apple.com/tw/")!, zoom: false)
+            store.selectedID = store.tabs[0].id
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+                store.showOverview = true
+            }
+            // 自動關閉第二個分頁，截圖驗證卡片移除與復原 toast
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.2) {
+                if store.tabs.count > 1 {
+                    withAnimation(.spring(response: 0.5, dampingFraction: 0.82)) {
+                        store.closeTab(store.tabs[1])
+                    }
+                }
+            }
+        } else if args.contains("-tabs") {
             store.selectedTab.load(URL(string: "https://example.com")!)
             _ = store.newTab(isPrivate: false, url: URL(string: "https://www.apple.com/tw/")!, zoom: false)
             _ = store.newTab(isPrivate: true, zoom: false)
@@ -570,7 +618,7 @@ struct PageContainer: View {
             if tab.isStartPage {
                 StartPageView(store: store, tab: tab, topInset: topInset, onSearchTap: onSearchTap)
             } else {
-                WebTabView(tab: tab, topInset: topInset)
+                WebTabView(tab: tab, topInset: topInset + 8)
                     .background(Color(uiColor: .systemBackground))
             }
         }
