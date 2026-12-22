@@ -39,10 +39,10 @@ struct ContentView: View {
                     .opacity(store.showOverview ? 0 : 1)
                     .animation(nil, value: store.showOverview)
 
-                // Safari 式頂部 scroll edge 遮罩：捲動內容進到狀態列區域時
-                // 模糊淡出，時間/訊號/電量永遠清晰，不與網頁文字重疊。
-                TopScrollEdgeMask(tab: store.selectedTab, topInset: geo.safeAreaInsets.top)
-                    .zIndex(1)
+                // 頂部真模糊不靠遮罩：WebView frame 延伸到狀態列底下，
+                // iOS 26 原生 topEdgeEffect（soft）在 FancyWebView 強制開啟，
+                // 捲入狀態列區的內容被系統 variable blur、內容透出但糊掉
+                // （Safari 樣子）；舊版底色漸層遮罩會把文字洗白，已移除。
 
                 if store.showOverview {
                     TabOverviewView(
@@ -253,7 +253,7 @@ struct ContentView: View {
         }
     }
 
-    // 頂部 scroll edge 遮罩實作見檔案下方 TopScrollEdgeMask。
+    // 頂部真模糊：原生 topEdgeEffect soft，見 WebTab.swift FancyWebView。
 
     // MARK: - Toast
 
@@ -606,6 +606,46 @@ struct ContentView: View {
                     store.barMini = true
                 }
             }
+        } else if args.contains("-topblur") || args.contains("-topblur0") {
+            // 驗證頂部真模糊：長文捲動後文字鑽進狀態列區，
+            // 應呈現內容透出但被 variable blur 糊掉（Safari 樣子），
+            // 不是底色漸層洗白。-topblur0 不捲動，驗證初始第一行
+            // 停在狀態列下方。頁面跟隨系統深/淺色。
+            let tab = store.selectedTab
+            tab.isStartPage = false
+            tab.urlString = "https://topblur.example/"
+            tab.webView.loadHTMLString("""
+            <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+            <style>body{margin:0;font-family:-apple-system;background:#fff;color:#111;padding:0 20px}
+            p{font-size:21px;line-height:1.55;margin:14px 0}
+            a{color:#0645ad;text-decoration:none}
+            #probe{padding-top:env(safe-area-inset-top)}
+            @media (prefers-color-scheme: dark){body{background:#000;color:#f2f2f2}a{color:#6ea8fe}}
+            </style></head>
+            <body><div id="probe"></div><p><b>第一行 FIRST LINE</b> <span id="info"></span></p>
+            <script>
+            for(var i=1;i<=60;i++)document.write('<p>第'+i+'段：特點是<a href="#">自由內容</a>、自由編輯、自由版權。是目前全球網路上最大且最受大眾歡迎的<a href="#">參考工具書</a>，名列全球二十大最受歡迎的網站，其在<a href="#">搜尋引擎</a>中排名亦較為靠前。</p>');
+            function u(){var p=getComputedStyle(document.getElementById("probe")).paddingTop;
+            document.getElementById("info").textContent="innerH="+innerHeight+" envTop="+p}
+            addEventListener("resize",u);setTimeout(u,400);setTimeout(u,1800);
+            </script></body></html>
+            """, baseURL: nil)
+            if args.contains("-topblur") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                    tab.webView.evaluateJavaScript(
+                        "window.scrollTo(0, 640)",
+                        completionHandler: nil)
+                }
+            }
+        } else if args.contains("-wiki") {
+            // 真 Wikipedia 長文捲動：對照 Ian 參考圖的狀態列模糊
+            let tab = store.selectedTab
+            tab.load(URL(string: "https://zh.wikipedia.org/wiki/%E7%B6%AD%E5%9F%BA%E7%99%BE%E7%A7%91")!)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) {
+                tab.webView.evaluateJavaScript(
+                    "window.scrollTo(0, 900)",
+                    completionHandler: nil)
+            }
         } else if args.contains("-google") {
             // 一般網站全幅延伸到玻璃列底下（無灰色保留帶）
             store.selectedTab.load(URL(string: "https://www.google.com/search?q=argon")!)
@@ -654,14 +694,18 @@ struct PageContainer: View {
                 // 偵測到網站自帶 fixed/sticky 底部導航欄（YouTube 等）才
                 // 切換 frame 內縮保留區：網站底部欄坐在工具列上方，
                 // 工具列後方鋪網頁底色（那塊灰色只有這類網站需要）。
+                // frame 頂邊延伸到螢幕最上（狀態列底下），底邊不變：
+                // 一般網站全高、網站自帶底部欄時底邊仍內縮到工具列上方，
+                // 2.0.3 雙模式底部版面不受影響。初始內容靠
+                // contentInset.top = topInset+8 停在狀態列下方，
+                // 捲動時內容鑽進狀態列區被原生 soft edge effect 真模糊。
                 GeometryReader { geo in
                     VStack(spacing: 0) {
-                        Color.clear.frame(height: topInset)
-                        WebTabView(tab: tab, topInset: 8,
+                        WebTabView(tab: tab, topInset: topInset + 8,
                                    bottomAdditionalInset: tab.hasSiteBottomBar
                                        ? 0 : bottomAdditionalInset)
                             .frame(width: geo.size.width,
-                                   height: max(0, geo.size.height - topInset
+                                   height: max(0, geo.size.height
                                        - (tab.hasSiteBottomBar ? bottomAdditionalInset : 0)))
                             .animation(Anim.morphFast, value: tab.hasSiteBottomBar)
                         Spacer(minLength: 0)
@@ -689,61 +733,5 @@ struct PageContainer: View {
                 entered = true
             }
         }
-    }
-}
-
-/// Safari 式頂部 scroll edge 遮罩。
-///
-/// WebView frame 從狀態列下方開始，狀態列區底下沒有網頁內容可模糊；
-/// 舊版把 ultraThinMaterial 疊在實色背景上，深色模式就變成一塊灰帶、
-/// 下緣硬切（Ian 實機截圖）。改法：
-/// - 狀態列區填「網頁自己的底色」（underPageBackgroundColor），與頁面
-///   無縫同色，不再是灰色塊，時間/電量清晰；
-/// - 邊界下方 36pt 用底色漸層淡出，捲動內容在頂部邊界漸隱入頁面
-///   底色、沒有硬切線（material 疊在邊界下方會形成灰色霧帶，模擬器
-///   截圖證實，不用）；
-/// - 起始頁背景本身全幅延伸，遮罩不畫，不蓋頁首。
-struct TopScrollEdgeMask: View {
-    @ObservedObject var tab: BrowserTab
-    let topInset: CGFloat
-
-    private var pageColor: Color {
-        if tab.isPrivate && !tab.isStartPage {
-            return Color(red: 0.11, green: 0.11, blue: 0.12)
-        }
-        return Color(uiColor: tab.underPageColor ?? .systemBackground)
-    }
-
-    @ViewBuilder
-    var body: some View {
-        // 起始頁背景本身全幅延伸到狀態列底下，遮罩不畫（畫了會蓋出色條）
-        if tab.isStartPage {
-            Color.clear.frame(height: 0)
-        } else {
-            maskBody
-        }
-    }
-
-    private var maskBody: some View {
-        let fade: CGFloat = 36
-        let total = max(topInset + fade, 1)
-        let boundary = topInset / total
-        return VStack(spacing: 0) {
-            ZStack {
-                // 網頁底色：狀態列區不透明同色，邊界以下漸層淡出到透明。
-                LinearGradient(
-                    stops: [
-                        .init(color: pageColor, location: 0),
-                        .init(color: pageColor, location: boundary),
-                        .init(color: pageColor.opacity(0), location: 1)
-                    ],
-                    startPoint: .top, endPoint: .bottom)
-            }
-            .frame(height: total)
-            Spacer()
-        }
-        .ignoresSafeArea(edges: .top)
-        .allowsHitTesting(false)
-        .animation(.easeInOut(duration: 0.25), value: tab.isStartPage)
     }
 }

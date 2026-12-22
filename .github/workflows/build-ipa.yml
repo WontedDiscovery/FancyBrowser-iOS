@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 40
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: v2.0.5
+      RELEASE_TAG: v2.0.6
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -120,13 +120,13 @@ jobs:
       - name: Publish IPA to GitHub Release
         run: |
           set -euo pipefail
-          NOTES=$(printf '%s\n\n%s' 'Argon 2.0.5 — 修復狀態列灰色塊：頂部 scroll edge 改為網頁底色同色＋邊界下方漸層淡出（Safari 式），不再是實色灰帶硬切；深/淺色與起始頁一併處理。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
+          NOTES=$(printf '%s\n\n%s' 'Argon 2.0.6 — 頂部真模糊：WebView 延伸到狀態列底下＋iOS 26 原生 soft scroll edge effect，捲入狀態列區的內容透出但被 variable blur 糊掉（Safari 式），移除 2.0.5 會把文字洗白的底色漸層遮罩；底部雙模式版面與迷你膠囊不變。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa --clobber
             gh release edit "$RELEASE_TAG" --notes "$NOTES"
           else
             gh release create "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa \
-              --title "Argon 2.0.5" --notes "$NOTES"
+              --title "Argon 2.0.6" --notes "$NOTES"
           fi
           gh release view "$RELEASE_TAG" --json url,assets \
             --jq '.url, (.assets[] | "\(.name) \(.size) bytes \(.url)")'
@@ -239,6 +239,11 @@ jobs:
           shoot screenshot-reader.png 9 -reader
           shoot screenshot-privacy.png 8 -privacy
           shoot screenshot-web.png 8 -web
+          shoot screenshot-topblur.png 7 -topblur
+          shoot screenshot-topblur0.png 6 -topblur0
+          shoot screenshot-wiki.png 13 -wiki
+          shoot screenshot-bottomend.png 9 -bottomend
+          shoot screenshot-fixedtest.png 7 -fixedtest
           xcrun simctl ui "$UDID" appearance dark || true
           shoot screenshot-tabs-dark.png 10 -tabs
           shoot screenshot-tabsclose-dark.png 9 -tabsclose
@@ -246,6 +251,8 @@ jobs:
           shoot screenshot-fixedtest-dark.png 7 -fixedtest
           shoot screenshot-bottomend-dark.png 9 -bottomend
           shoot screenshot-google-dark.png 10 -google
+          shoot screenshot-topblur-dark.png 7 -topblur
+          shoot screenshot-wiki-dark.png 13 -wiki
           xcrun simctl ui "$UDID" appearance light || true
           ls -lh screenshot-*.png 2>/dev/null || echo "::warning::no screenshots produced"
           exit "$STATUS"

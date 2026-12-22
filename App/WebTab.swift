@@ -21,6 +21,17 @@ final class FancyWebView: WKWebView {
         insets.bottom += additionalBottomSafeInset
         return insets
     }
+
+    /// iOS 26 原生 scroll edge effect：WebView frame 延伸到狀態列底下，
+    /// 捲入狀態列區的網頁內容由系統做真 variable blur（soft style，
+    /// 越靠頂越糊），不是底色漸層洗白、也不是灰色塊。
+    /// 系統可能在 view 出現/layout 時把 automatic 解析成 hard（實色帶），
+    /// 所以每次 layout 都重新強制 soft，確保效果不被改掉。
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        scrollView.topEdgeEffect.style = .soft
+        scrollView.topEdgeEffect.isHidden = false
+    }
 }
 
 /// 一個分頁 = 一個獨立 WKWebView，狀態完整保留。
@@ -91,6 +102,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         webView.allowsBackForwardNavigationGestures = true
         webView.isFindInteractionEnabled = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
+        // 頂部真模糊：原生 soft scroll edge effect（見 FancyWebView.layoutSubviews）
+        webView.scrollView.topEdgeEffect.style = .soft
+        webView.scrollView.topEdgeEffect.isHidden = false
         if isPrivate {
             webView.isOpaque = false
             webView.backgroundColor = .clear
@@ -182,8 +196,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         if (el === document.body || el === document.documentElement) return false;
         var r = el.getBoundingClientRect();
         if (r.width < W * 0.9 || r.height < 36 || r.height > 120) return false;
-        // contentInset.top=8 讓 fixed 底緣落在 innerHeight+8，容許 +16
-        if (r.bottom - H < -6 || r.bottom - H > 16 || r.left > 10) return false;
+        // contentInset.top = 狀態列高+8（WebView 延伸到狀態列底下做真模糊），
+        // fixed 底緣落在 innerHeight+contentInset.top（約 +55~67），
+        // 容許到 +96；同時要求頂緣貼近 innerHeight 下緣（r.top-H<16），
+        // 避免把藏在畫面下方待滑入的抽屜誤判成底部導航。
+        if (r.bottom - H < -6 || r.bottom - H > 96 || r.top - H > 16 || r.left > 10) return false;
         var cs = getComputedStyle(el);
         if (cs.position !== 'fixed' && cs.position !== 'sticky') return false;
         if (cs.display === 'none' || cs.visibility === 'hidden' ||
@@ -205,15 +222,21 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
       function detect(){
         var W = window.innerWidth, H = window.innerHeight, found = false;
         var fractions = [0.08, 0.25, 0.5, 0.75, 0.92];
+        // contentInset.top 變大後 fixed 底部欄的 rect 落在 innerHeight
+        // 之下（底緣約 H+55~67、頂緣約 H-1），取樣點要涵蓋 H 以下
+        // 的區間才打得到它；超出 visual viewport 的點回傳空陣列無害。
+        var ys = [H - 8, H + 16, H + 40, H + 64];
         for (var i = 0; i < fractions.length && !found; i++) {
-          var stack = document.elementsFromPoint(W * fractions[i], H - 8) || [];
-          for (var k = 0; k < stack.length; k++) {
-            var node = stack[k];
-            while (node && node.nodeType === 1) {
-              if (isBottomNav(node, W, H)) { found = true; break; }
-              node = node.parentElement;
+          for (var y = 0; y < ys.length && !found; y++) {
+            var stack = document.elementsFromPoint(W * fractions[i], ys[y]) || [];
+            for (var k = 0; k < stack.length; k++) {
+              var node = stack[k];
+              while (node && node.nodeType === 1) {
+                if (isBottomNav(node, W, H)) { found = true; break; }
+                node = node.parentElement;
+              }
+              if (found) break;
             }
-            if (found) break;
           }
         }
         if (found) { hits++; misses = 0; } else { misses++; hits = 0; }
