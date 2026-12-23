@@ -4,6 +4,17 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      verify:
+        description: "完整驗證輪：跑模擬器截圖/AXe 實點並發布 Release（預設 false = 快速輪，只編譯打包、不動 Release）"
+        type: boolean
+        default: false
+
+# 快速輪（push 預設 / dispatch verify=false）：只編譯＋打包 IPA＋
+# artifact（保留 3 天），不跑截圖驗證、不覆蓋正式 Release，
+# Ian 不會下載到未驗證中間版。完整驗證輪（dispatch verify=true）：
+# 全部截圖與實點驗證＋發布 Release，交付版必須來自驗證輪。
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.verify && 'Argon full verify + release' || 'Argon fast build (no release)' }}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -20,6 +31,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: v2.0.8
+      VERIFY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -117,7 +129,8 @@ jobs:
 
       # Actions artifact storage quota is exhausted for the month, so the IPA
       # goes to a GitHub Release instead of upload-artifact.
-      - name: Publish IPA to GitHub Release
+      - name: Publish IPA to GitHub Release (verify rounds only)
+        if: env.VERIFY == 'true'
         run: |
           set -euo pipefail
           NOTES=$(printf '%s\n\n%s' 'Argon 2.0.8 — 狀態列模糊範圍收回：2.0.7 variable blur 實機生效，但模糊帶延伸太下、壓糊狀態列下方已露出的標題上半部。TopBlurView 高度由 safeTop+28 縮為 safeTop+10，mask 停點改以實際 safeTop 計算並在狀態列下緣前陡降（上段 alpha 0.95→0.90、下緣前 8pt 0.38、下緣約 0.1、尾巴 0），radius 維持 14，狀態列內仍明顯糊掉、出下緣立刻銳利；fallback material mask 同步。選單形變改確定性 frame 動畫：2.0.7 用 glassEffectID matchedGeometry，實機開啟時面板中段浮現、中途變巨大圓形玻璃泡泡。改面板自身從膠囊尺寸底邊錨定 spring 長寬成面板（regularMaterial、不參與玻璃合併），左右圓形淡出，全程圓角矩形，關閉縮回膠囊。總覽、叉叉、YouTube 底部欄、迷你膠囊維持。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
@@ -131,12 +144,25 @@ jobs:
           gh release view "$RELEASE_TAG" --json url,assets \
             --jq '.url, (.assets[] | "\(.name) \(.size) bytes \(.url)")'
 
+      # Fast rounds: IPA goes to a short-lived artifact only, never
+      # the Release. Non-blocking because Actions storage quota may
+      # be exhausted ($0 budget); compile success is the signal.
+      - name: Upload IPA artifact (fast rounds only)
+        if: env.VERIFY != 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: FancyBrowser-unsigned-fast
+          path: build/FancyBrowser-unsigned.ipa
+          retention-days: 3
+
       # ------------------------------------------------------------------
       # Non-blocking: simulator build + screenshots of four UI states
       # (-start / -tabs / -search / -menu), uploaded to the same Release.
       # Failures here must never block the device IPA above.
       # ------------------------------------------------------------------
-      - name: Simulator build, launch and screenshots (non-blocking)
+      - name: Simulator build, launch and screenshots (verify rounds only, non-blocking)
+        if: env.VERIFY == 'true'
         continue-on-error: true
         run: |
           set -uo pipefail
@@ -233,12 +259,12 @@ jobs:
           shoot screenshot-tabs.png 10 -tabs
           shoot screenshot-search.png 8 -search
           shoot screenshot-menu.png 8 -menu
-          shoot screenshot-menumorph1.png 2.1 -menumorph
-          shoot screenshot-menumorph2.png 2.35 -menumorph
-          shoot screenshot-menumorph3.png 2.6 -menumorph
-          shoot screenshot-menuclose1.png 3.1 -menuclose
-          shoot screenshot-menuclose2.png 3.35 -menuclose
-          shoot screenshot-menuclose3.png 3.6 -menuclose
+          shoot screenshot-menumorph1.png 1.25 -menumorph
+          shoot screenshot-menumorph2.png 1.5 -menumorph
+          shoot screenshot-menumorph3.png 1.8 -menumorph
+          shoot screenshot-menuclose1.png 2.25 -menuclose
+          shoot screenshot-menuclose2.png 2.5 -menuclose
+          shoot screenshot-menuclose3.png 2.85 -menuclose
           shoot screenshot-private.png 6 -private
           shoot screenshot-library.png 6 -library
           shoot screenshot-settings.png 6 -settings
@@ -341,8 +367,8 @@ jobs:
           ls -lh screenshot-*.png 2>/dev/null || echo "::warning::no screenshots produced"
           exit "$STATUS"
 
-      - name: Upload screenshots to Release (non-blocking)
-        if: always()
+      - name: Upload screenshots to Release (verify rounds only, non-blocking)
+        if: always() && env.VERIFY == 'true'
         continue-on-error: true
         run: |
           set -uo pipefail
