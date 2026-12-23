@@ -17,6 +17,15 @@ struct BottomChrome: View {
     @State private var suppressTapUntil: Date = .distantPast
     @State private var suggestionsAppeared = false
     @State private var menuAppeared = false
+    /// 選單形變進度 0（膠囊尺寸）→1（面板尺寸），spring 驅動。
+    /// 不用 glassEffectID matchedGeometry：2.0.7 實機錄影證實
+    /// 膠囊→大面板的玻璃形變會經過巨大圓形泡泡中間態（寬高比
+    /// 翻轉＋左右圓形玻璃被 container 合併），且面板先在中段
+    /// 半透明浮現。改面板自身 frame 從膠囊尺寸底邊錨定長寬，
+    /// 全程圓角矩形，確定性動畫。
+    @State private var menuProgress: CGFloat = 0
+    /// 關閉動畫期間面板保持掛載，縮回膠囊尺寸後才卸下
+    @State private var menuMounted = false
     /// 面板內容實測高度：面板高度 = min(內容, 上限)，橫向/鍵盤時可捲動不溢出
     @State private var suggestionsContentHeight: CGFloat = 60
     @State private var menuContentHeight: CGFloat = 520
@@ -33,18 +42,13 @@ struct BottomChrome: View {
             if store.showSearch {
                 suggestionsPanel
                 searchRow
-            } else if store.showMenu {
-                // Safari 式形變：面板底邊錨定在膠囊原本的位置，
-                // 玻璃從底部膠囊往上拉長展開成整塊面板（同
-                // glassEffectID "address" matchedGeometry），
-                // 左右圓形按鈕縮小淡出、被面板吸收；關閉時
-                // 整塊玻璃縮回膠囊。舊版把面板疊在圓形列上方，
-                // 形變落點離觸發點太遠，看起來像面板整塊浮現。
-                // 注意：不要在面板後面留 opacity 0 的 circleRow——
-                // 玻璃形狀不吃 opacity，左右圓形會在面板底角透出
-                // 幽靈圖示（2.0.7 模擬器截圖實測）。面板單獨存在，
-                // 底邊仍錨定膠囊位置，同 ID 形變照常發生。
-                menuPanel
+            } else if store.showMenu || menuMounted {
+                // Safari 式展開：面板從膠囊尺寸（底邊錨定膠囊
+                // 位置）往上長高、同時變寬成整塊面板，關閉時
+                // 縮回膠囊尺寸。左右圓形按鈕在前段淡出縮小，
+                // 不參與形變合併（進度 >0.45 直接不渲染，避免
+                // 玻璃形狀不吃 opacity 留下幽靈圖示）。
+                menuMorphStack
             } else if store.showOverview {
                 overviewToolbar
             } else if store.barMini {
@@ -72,10 +76,22 @@ struct BottomChrome: View {
         }
         .onChange(of: store.showMenu) { _, open in
             if open {
+                menuMounted = true
                 menuAppeared = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                // 下一 runloop 才啟動 spring，面板先以膠囊尺寸
+                // 掛載，形變起點與膠囊逐像素重合、不浮現。
+                DispatchQueue.main.async {
+                    guard store.showMenu else { return }
+                    withAnimation(Anim.morph) { menuProgress = 1 }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                     guard store.showMenu else { return }
                     withAnimation { menuAppeared = true }
+                }
+            } else {
+                withAnimation(Anim.morph) { menuProgress = 0 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    if !store.showMenu { menuMounted = false }
                 }
             }
         }
@@ -677,8 +693,39 @@ struct BottomChrome: View {
         ]
     }
 
-    private var menuPanel: some View {
-      ScrollView(showsIndicators: false) {
+    /// 面板形變容器：底邊錨定，面板寬高由 menuProgress 從
+    /// 膠囊尺寸（寬 = 全寬 - 左右圓形 52*2 - 間距 16*2，
+    /// 高 52、圓角 26）插值到面板尺寸（全寬、內容高、圓角
+    /// 30）。spring 過衝讓寬高微微 overshoot 後落定，有
+    /// Safari 的彈性但全程是圓角矩形，不經過圓形。
+    private var menuMorphStack: some View {
+        let targetH = min(menuContentHeight, 520)
+        let p = menuProgress
+        let panelH = max(52 + (targetH - 52) * p, 44)
+        return GeometryReader { geo in
+            let capsuleW = max(geo.size.width - 136, 80)
+            let panelW = capsuleW
+                + (geo.size.width - capsuleW) * min(max(p, 0), 1.02)
+            ZStack(alignment: .bottom) {
+                if p < 0.45 {
+                    circleRow(capsuleVisible: true)
+                        .opacity(Double(1 - p / 0.45))
+                        .scaleEffect(1 - 0.08 * p, anchor: .bottom)
+                        .allowsHitTesting(false)
+                }
+                menuPanel(width: panelW, height: panelH,
+                          fullWidth: geo.size.width, targetH: targetH)
+            }
+            .frame(width: geo.size.width, height: panelH, alignment: .bottom)
+        }
+        .frame(height: panelH)
+    }
+
+    private func menuPanel(width panelW: CGFloat, height panelH: CGFloat,
+                           fullWidth: CGFloat, targetH: CGFloat) -> some View {
+      let corner = 26 + 4 * min(max(menuProgress, 0), 1)
+      let contentOpacity = Double(min(max((menuProgress - 0.3) / 0.7, 0), 1))
+      return ScrollView(showsIndicators: false) {
         VStack(spacing: 14) {
             // 頁面資訊列
             HStack(spacing: 12) {
@@ -749,17 +796,37 @@ struct BottomChrome: View {
             }
         }
         .padding(16)
+        // 內容固定全寬排版，形變中只被面板裁切、不重排格子
+        .frame(width: fullWidth)
         .background(GeometryReader { geo in
             Color.clear
                 .onAppear { menuContentHeight = geo.size.height }
                 .onChange(of: geo.size.height) { _, h in menuContentHeight = h }
         })
       }
-        .frame(maxWidth: .infinity)
-        .frame(height: min(menuContentHeight, 520))
-        .glassEffect(.regular.tint(glassTint), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .glassEffectID("address", in: namespace)
-        .glassEffectTransition(.matchedGeometry)
+        .scrollDisabled(menuProgress < 0.95)
+        .frame(width: fullWidth, height: targetH)
+        .opacity(contentOpacity)
+        .frame(width: panelW, height: panelH, alignment: .bottom)
+        // 不用 glassEffect：避免與左右圓形玻璃被 container
+        // 合併成圓形泡泡。regularMaterial 視覺接近且確定性。
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .fill(.regularMaterial)
+                if store.isPrivateMode {
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .fill(Color.gray.opacity(0.35))
+                }
+            }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: 24, y: 8)
+        .allowsHitTesting(menuProgress > 0.5)
     }
 
     // MARK: - 分頁總覽工具列（＋ / 搜尋・分頁數 / 完成，玻璃形變）

@@ -120,7 +120,7 @@ jobs:
       - name: Publish IPA to GitHub Release
         run: |
           set -euo pipefail
-          NOTES=$(printf '%s\n\n%s' 'Argon 2.0.8 — 狀態列模糊範圍收回：2.0.7 variable blur 實機生效，但模糊帶延伸太下、壓糊狀態列下方已露出的標題上半部。TopBlurView 高度由 safeTop+28 縮為 safeTop+10，mask 停點改以實際 safeTop 計算並在狀態列下緣前陡降（上段 alpha 0.95→0.90、下緣前 8pt 0.38、下緣約 0.1、尾巴 0），radius 維持 14，狀態列內仍明顯糊掉、出下緣立刻銳利；fallback material mask 同步。其餘維持 2.0.7（選單玻璃形變、總覽、叉叉、YouTube 底部欄、迷你膠囊）。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
+          NOTES=$(printf '%s\n\n%s' 'Argon 2.0.8 — 狀態列模糊範圍收回：2.0.7 variable blur 實機生效，但模糊帶延伸太下、壓糊狀態列下方已露出的標題上半部。TopBlurView 高度由 safeTop+28 縮為 safeTop+10，mask 停點改以實際 safeTop 計算並在狀態列下緣前陡降（上段 alpha 0.95→0.90、下緣前 8pt 0.38、下緣約 0.1、尾巴 0），radius 維持 14，狀態列內仍明顯糊掉、出下緣立刻銳利；fallback material mask 同步。選單形變改確定性 frame 動畫：2.0.7 用 glassEffectID matchedGeometry，實機開啟時面板中段浮現、中途變巨大圓形玻璃泡泡。改面板自身從膠囊尺寸底邊錨定 spring 長寬成面板（regularMaterial、不參與玻璃合併），左右圓形淡出，全程圓角矩形，關閉縮回膠囊。總覽、叉叉、YouTube 底部欄、迷你膠囊維持。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa --clobber
             gh release edit "$RELEASE_TAG" --notes "$NOTES"
