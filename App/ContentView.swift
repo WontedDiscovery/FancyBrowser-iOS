@@ -59,12 +59,16 @@ struct ContentView: View {
                 // 會自己出現（run #26 截圖文字在狀態列下仍銳利），
                 // 所以用真 backdrop blur，不用底色漸層洗白。
                 if !store.selectedTab.isStartPage && !store.showOverview {
-                    TopBlurView()
+                    // 高度只比狀態列多 10pt 淡出尾巴：2.0.7 是 +28
+                    // 且 mask 曲線太緩，模糊帶壓到狀態列下方已露出
+                    // 的標題上半部（Ian 實機回報「模糊有點太下來
+                    // 了」）。收回狀態列範圍、出下緣立刻銳利。
+                    TopBlurView(safeTop: geo.safeAreaInsets.top)
                         .frame(width: geo.size.width,
-                               height: geo.safeAreaInsets.top + 28)
+                               height: geo.safeAreaInsets.top + 10)
                         .position(x: geo.size.width / 2,
                                   y: -geo.safeAreaInsets.top
-                                      + (geo.safeAreaInsets.top + 28) / 2)
+                                      + (geo.safeAreaInsets.top + 10) / 2)
                         .allowsHitTesting(false)
                         .zIndex(1)
                 }
@@ -957,14 +961,24 @@ struct PageContainer: View {
 
 /// 狀態列區 variable blur：UIVisualEffectView 的 backdrop blur
 /// （真模糊底下捲動的網頁內容）＋垂直漸層 mask，頂部全模糊、
-/// 往下漸漸透明到狀態列下緣下方 28pt，內容透出但糊掉，
-/// 不是底色漸層洗白、也不是灰色塊。深/淺色由 material 自動適應。
+/// 在狀態列下緣附近陡降到接近 0（只留 10pt 淡出尾巴避免
+/// 硬切），內容透出但糊掉，不是底色漸層洗白、也不是灰色塊。
+/// mask 停點以實際 safeTop 計算，不同機型狀態列高度不同。
 struct TopBlurView: UIViewRepresentable {
+    let safeTop: CGFloat
+
     func makeUIView(context: Context) -> TopBlurUIView {
-        TopBlurUIView()
+        let view = TopBlurUIView()
+        view.safeTop = safeTop
+        return view
     }
 
-    func updateUIView(_ uiView: TopBlurUIView, context: Context) {}
+    func updateUIView(_ uiView: TopBlurUIView, context: Context) {
+        if uiView.safeTop != safeTop {
+            uiView.safeTop = safeTop
+            uiView.setNeedsLayout()
+        }
+    }
 }
 
 /// mask frame 必須在 layoutSubviews 同步：makeUIView/updateUIView
@@ -976,25 +990,39 @@ struct TopBlurView: UIViewRepresentable {
 /// 控制模糊半徑，Safari scroll edge 同款機制）；取不到 filter
 /// 時退回 systemThinMaterial＋漸層 mask。
 final class TopBlurUIView: UIVisualEffectView {
+    /// 實際 safe area top（狀態列高度），mask 停點以它計算，
+    /// 不寫死單一機型。由 TopBlurView 傳入。
+    var safeTop: CGFloat = 59
+
     private let gradientMask = CAGradientLayer()
     private var variableBlurFilter: NSObject?
     private var appliedSize: CGSize = .zero
+    private var appliedSafeTop: CGFloat = 0
     private var filterApplied = false
+
+    /// mask 停點（y 座標 pt、alpha）：狀態列上段維持強模糊，
+    /// 下緣前陡降，出狀態列只剩極弱尾巴。2.0.7 的曲線是
+    /// 0.95→0.65@55%→0（總高 safeTop+28），狀態列下緣還剩
+    /// 約一半模糊半徑，壓糊已露出的標題；現在 safeTop 處
+    /// alpha 只剩約 0.1，標題完整銳利，又有 30pt 左右的
+    /// 漸變距離不會硬切。
+    private func maskStops(height: CGFloat) -> [(y: CGFloat, alpha: CGFloat)] {
+        [
+            (0, 0.95),
+            (max(safeTop - 22, 0), 0.90),
+            (max(safeTop - 8, 0), 0.38),
+            (safeTop + 2, 0.10),
+            (height, 0)
+        ]
+    }
 
     init() {
         // fallback 先用 systemThinMaterial（比 ultraThin 糊得多）；
         // variableBlur 套用成功後會換掉 backdrop filters 並藏起 tint。
         super.init(effect: UIBlurEffect(style: .systemThinMaterial))
         isUserInteractionEnabled = false
-        // fallback 的漸層 mask：頂部 alpha 1 全糊，往下淡出。
-        // （2.0.6 的 alpha 上限只有 0.62，又被 mask 弱化，
-        // 實機幾乎看不到模糊。）
-        gradientMask.colors = [
-            UIColor.black.cgColor,
-            UIColor.black.withAlphaComponent(0.95).cgColor,
-            UIColor.black.withAlphaComponent(0).cgColor
-        ]
-        gradientMask.locations = [0, 0.6, 1]
+        // fallback 的漸層 mask 與 variable blur 共用同一組停點，
+        // 在 layoutSubviews 依 bounds/safeTop 更新。
         gradientMask.startPoint = CGPoint(x: 0.5, y: 0)
         gradientMask.endPoint = CGPoint(x: 0.5, y: 1)
         layer.mask = gradientMask
@@ -1011,6 +1039,15 @@ final class TopBlurUIView: UIVisualEffectView {
     override func layoutSubviews() {
         super.layoutSubviews()
         gradientMask.frame = bounds
+        if bounds.height > 0 {
+            let stops = maskStops(height: bounds.height)
+            gradientMask.colors = stops.map {
+                UIColor.black.withAlphaComponent(min($0.alpha + 0.05, 1)).cgColor
+            }
+            gradientMask.locations = stops.map {
+                NSNumber(value: Double(min(max($0.y / bounds.height, 0), 1)))
+            }
+        }
         applyVariableBlur()
     }
 
@@ -1038,6 +1075,7 @@ final class TopBlurUIView: UIVisualEffectView {
         guard bounds.width > 0, bounds.height > 0,
               let backdropLayer = subviews.first?.layer else { return }
         if filterApplied, appliedSize == bounds.size,
+           appliedSafeTop == safeTop,
            let filter = variableBlurFilter,
            backdropLayer.filters?.contains(where: {
                ($0 as? NSObject) === filter
@@ -1069,25 +1107,29 @@ final class TopBlurUIView: UIVisualEffectView {
         layer.mask = nil
         variableBlurFilter = filter
         appliedSize = bounds.size
+        appliedSafeTop = safeTop
         filterApplied = true
     }
 
-    /// mask 圖片：頂部 alpha 1（最糊）→ 60% 處 0.9 → 底部 0
-    /// （銳利）。filter 以圖片 alpha 線性對應模糊半徑。
+    /// mask 圖片：停點見 maskStops，filter 以圖片 alpha 線性
+    /// 對應模糊半徑（alpha 0.95 ≈ radius 13.3，狀態列下緣
+    /// alpha 約 0.1 ≈ radius 1.4，幾乎銳利）。
     private func makeMaskImage(size: CGSize) -> CGImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let stops = maskStops(height: size.height)
         let image = renderer.image { context in
-            let colors = [
-                UIColor.black.withAlphaComponent(0.95).cgColor,
-                UIColor.black.withAlphaComponent(0.65).cgColor,
-                UIColor.black.withAlphaComponent(0).cgColor
-            ] as CFArray
+            let colors = stops.map {
+                UIColor.black.withAlphaComponent($0.alpha).cgColor
+            } as CFArray
+            let locations = stops.map {
+                min(max($0.y / size.height, 0), 1)
+            }
             guard let gradient = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                colors: colors, locations: [0, 0.55, 1]) else { return }
+                colors: colors, locations: locations) else { return }
             context.cgContext.drawLinearGradient(
                 gradient,
                 start: CGPoint(x: 0, y: 0),
