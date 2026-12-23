@@ -259,9 +259,9 @@ jobs:
           shoot screenshot-tabs.png 10 -tabs
           shoot screenshot-search.png 8 -search
           shoot screenshot-menu.png 8 -menu
-          shoot screenshot-menumorph1.png 1.25 -menumorph
-          shoot screenshot-menumorph2.png 1.5 -menumorph
-          shoot screenshot-menumorph3.png 1.8 -menumorph
+          shoot screenshot-menumorph1.png 3 -menufreeze25
+          shoot screenshot-menumorph2.png 3 -menufreeze50
+          shoot screenshot-menumorph3.png 3 -menufreeze75
           shoot screenshot-menuclose1.png 2.25 -menuclose
           shoot screenshot-menuclose2.png 2.5 -menuclose
           shoot screenshot-menuclose3.png 2.85 -menuclose

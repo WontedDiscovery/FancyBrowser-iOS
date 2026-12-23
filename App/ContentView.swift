@@ -681,6 +681,9 @@ struct ContentView: View {
                     store.showMenu = true
                 }
             }
+        } else if args.contains(where: { $0.hasPrefix("-menufreeze") }) {
+            // 形變凍結探針：面板進度由 BottomChrome 固定，只載入頁面當背景
+            store.selectedTab.load(URL(string: "https://example.com")!)
         } else if args.contains("-menuclose") {
             // 選單縮回中途截圖：先無動畫開啟，3.0s 以 morph 縮回。
             store.selectedTab.load(URL(string: "https://example.com")!)

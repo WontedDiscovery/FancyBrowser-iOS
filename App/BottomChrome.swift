@@ -16,16 +16,27 @@ struct BottomChrome: View {
     @GestureState private var capsuleDragState: CGFloat = 0
     @State private var suppressTapUntil: Date = .distantPast
     @State private var suggestionsAppeared = false
-    @State private var menuAppeared = false
+    @State private var menuAppeared = BottomChrome.menuFreezeProgress != nil
     /// 選單形變進度 0（膠囊尺寸）→1（面板尺寸），spring 驅動。
     /// 不用 glassEffectID matchedGeometry：2.0.7 實機錄影證實
     /// 膠囊→大面板的玻璃形變會經過巨大圓形泡泡中間態（寬高比
     /// 翻轉＋左右圓形玻璃被 container 合併），且面板先在中段
     /// 半透明浮現。改面板自身 frame 從膠囊尺寸底邊錨定長寬，
     /// 全程圓角矩形，確定性動畫。
-    @State private var menuProgress: CGFloat = 0
+    @State private var menuProgress: CGFloat = BottomChrome.menuFreezeProgress ?? 0
     /// 關閉動畫期間面板保持掛載，縮回膠囊尺寸後才卸下
-    @State private var menuMounted = false
+    @State private var menuMounted = BottomChrome.menuFreezeProgress != nil
+
+    /// 驗證探針 -menufreeze25/50/75：把形變凍結在指定進度截圖，
+    /// 確認早/中/晚幀都是底邊錨定的圓角矩形、無圓形泡泡。
+    /// （截圖時序抓動畫中途幀不可靠：simctl launch 延遲不固定。）
+    static var menuFreezeProgress: CGFloat? {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-menufreeze25") { return 0.25 }
+        if args.contains("-menufreeze50") { return 0.5 }
+        if args.contains("-menufreeze75") { return 0.75 }
+        return nil
+    }
     /// 面板內容實測高度：面板高度 = min(內容, 上限)，橫向/鍵盤時可捲動不溢出
     @State private var suggestionsContentHeight: CGFloat = 60
     @State private var menuContentHeight: CGFloat = 520
