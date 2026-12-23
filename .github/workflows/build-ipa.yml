@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 40
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: v2.0.6
+      RELEASE_TAG: v2.0.7
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -120,13 +120,13 @@ jobs:
       - name: Publish IPA to GitHub Release
         run: |
           set -euo pipefail
-          NOTES=$(printf '%s\n\n%s' 'Argon 2.0.6 — 頂部真模糊：WebView 延伸到狀態列底下＋iOS 26 原生 soft scroll edge effect，捲入狀態列區的內容透出但被 variable blur 糊掉（Safari 式），移除 2.0.5 會把文字洗白的底色漸層遮罩；另修分頁總覽：單一快照 Safari 式形變精準落入卡片預覽、無雙影；修叉叉被預覽圖溢出 hit area 攔截點了變選取的問題，關唯一分頁回起始頁。底部雙模式版面與迷你膠囊不變。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
+          NOTES=$(printf '%s\n\n%s' 'Argon 2.0.7 — 修狀態列真模糊實機沒生效：2.0.6 的 variableBlur 函式從未被呼叫且用錯 class（CIFilter 而非 CAFilter），只剩被漸層 mask 弱化的 ultraThinMaterial。改為正確套用 CAFilter variableBlur（radius 22、漸層 mask 控制模糊半徑、無 tint 洗白），深/淺色切換自動重套；原生 topEdgeEffect 關閉避免疊加。分頁總覽、叉叉、YouTube 底部欄、迷你膠囊維持 2.0.6。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa --clobber
             gh release edit "$RELEASE_TAG" --notes "$NOTES"
           else
             gh release create "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa \
-              --title "Argon 2.0.6" --notes "$NOTES"
+              --title "Argon 2.0.7" --notes "$NOTES"
           fi
           gh release view "$RELEASE_TAG" --json url,assets \
             --jq '.url, (.assets[] | "\(.name) \(.size) bytes \(.url)")'

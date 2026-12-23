@@ -312,7 +312,7 @@ struct ContentView: View {
         }
     }
 
-    // 頂部真模糊：原生 topEdgeEffect soft，見 WebTab.swift FancyWebView。
+    // 頂部真模糊：TopBlurView 自疊 variable blur（見檔尾）。
 
     // MARK: - Toast
 
@@ -949,79 +949,127 @@ struct TopBlurView: UIViewRepresentable {
 /// 當下 bounds 還是 zero，mask frame 為零會讓整個 blur 不見
 /// （run #27 證實：狀態列下文字仍銳利）。
 ///
-/// material blur 的 tint 會把文字洗淡（run #28/#29：ultraThin
-/// 仍是淺灰字，不像 Safari 參考圖的深色糊字），所以優先把
-/// backdrop layer 的 filters 換成系統 variableBlur filter
-/// （無 tint、漸層 mask 控制模糊半徑，Safari scroll edge 同款
-/// 機制）；取不到 filter 時退回 material＋漸層 mask。
+/// material blur 的 tint 會把文字洗淡，所以優先把 backdrop
+/// layer 的 filters 換成系統 variableBlur filter（無 tint、mask
+/// 控制模糊半徑，Safari scroll edge 同款機制）；取不到 filter
+/// 時退回 systemThinMaterial＋漸層 mask。
 final class TopBlurUIView: UIVisualEffectView {
     private let gradientMask = CAGradientLayer()
     private var variableBlurFilter: NSObject?
-    private var lastMaskSize: CGSize = .zero
+    private var appliedSize: CGSize = .zero
+    private var filterApplied = false
 
     init() {
-        super.init(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        // fallback 先用 systemThinMaterial（比 ultraThin 糊得多）；
+        // variableBlur 套用成功後會換掉 backdrop filters 並藏起 tint。
+        super.init(effect: UIBlurEffect(style: .systemThinMaterial))
         isUserInteractionEnabled = false
+        // fallback 的漸層 mask：頂部 alpha 1 全糊，往下淡出。
+        // （2.0.6 的 alpha 上限只有 0.62，又被 mask 弱化，
+        // 實機幾乎看不到模糊。）
         gradientMask.colors = [
-            UIColor.black.withAlphaComponent(0.62).cgColor,
-            UIColor.black.withAlphaComponent(0.55).cgColor,
+            UIColor.black.cgColor,
+            UIColor.black.withAlphaComponent(0.95).cgColor,
             UIColor.black.withAlphaComponent(0).cgColor
         ]
-        gradientMask.locations = [0, 0.55, 1]
+        gradientMask.locations = [0, 0.6, 1]
         gradientMask.startPoint = CGPoint(x: 0.5, y: 0)
         gradientMask.endPoint = CGPoint(x: 0.5, y: 1)
         layer.mask = gradientMask
-        // backdrop subview 在 init 當下可能還不存在（run #30 證實
-        // init 套用沒生效、截圖與 material 版相同），layout 時重試。
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
 
-    private func applyVariableBlurIfAvailable() {
-        guard let filterClass = NSClassFromString("CIFilter") as? NSObject.Type
-        else { return }
-        let selector = NSSelectorFromString("filterWithName:")
-        guard filterClass.responds(to: selector),
-              let filter = filterClass.perform(selector, with: "variableBlur")?
-                .takeUnretainedValue() as? NSObject,
-              let backdropLayer = subviews.first?.layer
-        else { return }
-        filter.setValue(18.0, forKey: "inputRadius")
-        filter.setValue(true, forKey: "inputNormalizeEdges")
-        backdropLayer.filters = [filter]
-        variableBlurFilter = filter
-        layer.mask = nil
-        // 隱藏 material tint subview，只留 backdrop blur，
-        // 否則 tint 會把文字洗淡（run #31 深色灰帶證實）。
-        for subview in subviews.dropFirst() { subview.isHidden = true }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        applyVariableBlur()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         gradientMask.frame = bounds
-        guard let filter = variableBlurFilter,
-              bounds.width > 0, bounds.height > 0,
-              bounds.size != lastMaskSize else { return }
-        lastMaskSize = bounds.size
-        let renderer = UIGraphicsImageRenderer(size: bounds.size)
+        applyVariableBlur()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        // 深/淺色切換時系統會重裝 backdrop filters，強制下一輪
+        // layout 重新套用 variableBlur，否則會退回 material。
+        filterApplied = false
+        setNeedsLayout()
+    }
+
+    /// 真 variable blur：把 backdrop layer 的 filters 換成系統
+    /// variableBlur filter（無 tint，mask alpha 控制每點模糊半徑，
+    /// Safari scroll edge 同款機制）。
+    ///
+    /// 2.0.6 實機沒模糊的根因有兩個：
+    /// 1. 這個函式從未被呼叫（dead code）；
+    /// 2. 寫的是 NSClassFromString("CIFilter")，但 variableBlur 是
+    ///    CAFilter 的 filter，CIFilter 沒有這個名字。
+    /// 於是只剩被漸層 mask 弱化的 ultraThinMaterial，模擬器看似
+    /// 有洗淡、實機標題完全銳利。現在在 didMoveToWindow 與每次
+    /// layout 都嘗試套用（backdrop subview 在 init 時可能不存在），
+    /// 套用成功後移除 mask、藏起 tint subview。
+    private func applyVariableBlur() {
+        guard bounds.width > 0, bounds.height > 0,
+              let backdropLayer = subviews.first?.layer else { return }
+        if filterApplied, appliedSize == bounds.size,
+           let filter = variableBlurFilter,
+           backdropLayer.filters?.contains(where: {
+               ($0 as? NSObject) === filter
+           }) == true {
+            return
+        }
+        guard let filterClass = NSClassFromString("CAFilter") as? NSObject.Type
+        else { return }
+        let selector = NSSelectorFromString("filterWithName:")
+        guard filterClass.responds(to: selector),
+              let filter = filterClass.perform(selector, with: "variableBlur")?
+                .takeUnretainedValue() as? NSObject
+        else { return }
+        filter.setValue(22.0, forKey: "inputRadius")
+        filter.setValue(true, forKey: "inputNormalizeEdges")
+        filter.setValue(makeMaskImage(size: bounds.size),
+                        forKey: "inputMaskImage")
+        backdropLayer.filters = [filter]
+        // backdrop scale 對齊螢幕倍率，避免未模糊邊緣像素化
+        backdropLayer.setValue(UIScreen.main.scale, forKey: "scale")
+        // 藏起 material tint subview，只留 backdrop blur，
+        // 否則 tint 會把文字洗淡/形成灰帶。
+        for subview in subviews.dropFirst() {
+            subview.alpha = 0
+            subview.isHidden = true
+        }
+        layer.mask = nil
+        variableBlurFilter = filter
+        appliedSize = bounds.size
+        filterApplied = true
+    }
+
+    /// mask 圖片：頂部 alpha 1（最糊）→ 60% 處 0.9 → 底部 0
+    /// （銳利）。filter 以圖片 alpha 線性對應模糊半徑。
+    private func makeMaskImage(size: CGSize) -> CGImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let image = renderer.image { context in
-            // filter 以 CGImage 底邊為原點讀 mask，漸層要上下
-            // 反著畫：圖片底邊 alpha 1 = 畫面頂部最糊。
             let colors = [
-                UIColor.black.withAlphaComponent(0).cgColor,
-                UIColor.black.withAlphaComponent(0.85).cgColor,
-                UIColor.black.withAlphaComponent(1).cgColor
+                UIColor.black.cgColor,
+                UIColor.black.withAlphaComponent(0.9).cgColor,
+                UIColor.black.withAlphaComponent(0).cgColor
             ] as CFArray
             guard let gradient = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                colors: colors, locations: [0, 0.45, 1]) else { return }
+                colors: colors, locations: [0, 0.6, 1]) else { return }
             context.cgContext.drawLinearGradient(
                 gradient,
                 start: CGPoint(x: 0, y: 0),
-                end: CGPoint(x: 0, y: bounds.height),
+                end: CGPoint(x: 0, y: size.height),
                 options: [])
         }
-        filter.setValue(image.cgImage, forKey: "inputMaskImage")
+        return image.cgImage
     }
 }

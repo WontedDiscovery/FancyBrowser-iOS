@@ -22,15 +22,13 @@ final class FancyWebView: WKWebView {
         return insets
     }
 
-    /// iOS 26 原生 scroll edge effect：WebView frame 延伸到狀態列底下，
-    /// 捲入狀態列區的網頁內容由系統做真 variable blur（soft style，
-    /// 越靠頂越糊），不是底色漸層洗白、也不是灰色塊。
-    /// 系統可能在 view 出現/layout 時把 automatic 解析成 hard（實色帶），
-    /// 所以每次 layout 都重新強制 soft，確保效果不被改掉。
+    /// 頂部模糊由 ContentView 的 TopBlurView 自疊 variable blur
+    /// 負責；原生 topEdgeEffect 在無系統 bar 的 WKWebView 上實機
+    /// 不出現（2.0.6 實機標題與時間重疊、完全沒糊），關掉它
+    /// 避免與自疊模糊疊加或被系統解析成 hard 實色帶。
     override func layoutSubviews() {
         super.layoutSubviews()
-        scrollView.topEdgeEffect.style = .soft
-        scrollView.topEdgeEffect.isHidden = false
+        scrollView.topEdgeEffect.isHidden = true
     }
 }
 
@@ -102,9 +100,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         webView.allowsBackForwardNavigationGestures = true
         webView.isFindInteractionEnabled = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        // 頂部真模糊：原生 soft scroll edge effect（見 FancyWebView.layoutSubviews）
-        webView.scrollView.topEdgeEffect.style = .soft
-        webView.scrollView.topEdgeEffect.isHidden = false
+        // 頂部真模糊：TopBlurView 自疊 variable blur，原生
+        // topEdgeEffect 關閉（見 FancyWebView.layoutSubviews）
+        webView.scrollView.topEdgeEffect.isHidden = true
         if isPrivate {
             webView.isOpaque = false
             webView.backgroundColor = .clear
