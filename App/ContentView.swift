@@ -90,7 +90,9 @@ struct ContentView: View {
                         .transition(.opacity)
                         .allowsHitTesting(store.showSearch || store.showMenu)
                         .onTapGesture {
-                            withAnimation(reduceMotion ? Anim.reduced : Anim.morphFast) {
+                            // 點選單外關閉也走同一條形變 spring，
+                            // 玻璃縮回底部膠囊（搜尋同理）
+                            withAnimation(reduceMotion ? Anim.reduced : Anim.morph) {
                                 store.showSearch = false
                                 store.showMenu = false
                             }

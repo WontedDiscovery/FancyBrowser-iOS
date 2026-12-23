@@ -287,14 +287,14 @@ struct StaggerIn: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(appeared ? 1 : 0)
-            .scaleEffect(appeared || reduceMotion ? 1 : 0.72)
-            .offset(y: appeared || reduceMotion ? 0 : 16)
+            .scaleEffect(appeared || reduceMotion ? 1 : 0.9)
+            .offset(y: appeared || reduceMotion ? 0 : 8)
             // 還沒出現時不可點，避免點到看不見的項目
             .allowsHitTesting(appeared)
             .animation(
                 reduceMotion
                     ? Anim.reduced
-                    : Anim.stagger.delay(Double(min(index, 12)) * 0.035),
+                    : Anim.stagger.delay(Double(min(index, 12)) * 0.018),
                 value: appeared)
     }
 }

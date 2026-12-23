@@ -120,7 +120,7 @@ jobs:
       - name: Publish IPA to GitHub Release
         run: |
           set -euo pipefail
-          NOTES=$(printf '%s\n\n%s' 'Argon 2.0.7 — 修狀態列真模糊實機沒生效：2.0.6 的 variableBlur 函式從未被呼叫且用錯 class（CIFilter 而非 CAFilter），只剩被漸層 mask 弱化的 ultraThinMaterial。改為正確套用 CAFilter variableBlur（radius 22、漸層 mask 控制模糊半徑、無 tint 洗白），深/淺色切換自動重套；原生 topEdgeEffect 關閉避免疊加。分頁總覽、叉叉、YouTube 底部欄、迷你膠囊維持 2.0.6。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
+          NOTES=$(printf '%s\n\n%s' 'Argon 2.0.7 — 修狀態列真模糊實機沒生效：2.0.6 的 variableBlur 函式從未被呼叫且用錯 class（CIFilter 而非 CAFilter），只剩被漸層 mask 弱化的 ultraThinMaterial。改為正確套用 CAFilter variableBlur（radius 22、漸層 mask 控制模糊半徑、無 tint 洗白），深/淺色切換自動重套；原生 topEdgeEffect 關閉避免疊加。選單改 Safari 式玻璃形變：面板底邊錨定膠囊、從底部膠囊拉長展開、關閉縮回觸發點，格狀介面不變。分頁總覽、叉叉、YouTube 底部欄、迷你膠囊維持 2.0.6。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa --clobber
             gh release edit "$RELEASE_TAG" --notes "$NOTES"
@@ -298,6 +298,18 @@ jobs:
             xcrun simctl io "$UDID" screenshot screenshot-returnflight-axe.png || true
             sleep 2
             xcrun simctl io "$UDID" screenshot screenshot-returned-axe.png || true
+            echo "-- tap ellipsis (expect menu glass morphing up from capsule, capture mid-flight)"
+            axe tap -x 105 -y 778 --udid "$UDID" || echo "::warning::axe tap ellipsis failed"
+            sleep 0.25
+            xcrun simctl io "$UDID" screenshot screenshot-menuflight-axe.png || true
+            sleep 2
+            xcrun simctl io "$UDID" screenshot screenshot-menu-axe.png || true
+            echo "-- tap menu X (expect glass shrinking back into capsule, capture mid-flight)"
+            axe tap -x 342 -y 320 --udid "$UDID" || echo "::warning::axe tap menu X failed"
+            sleep 0.25
+            xcrun simctl io "$UDID" screenshot screenshot-menucloseflight-axe.png || true
+            sleep 2
+            xcrun simctl io "$UDID" screenshot screenshot-menuclosed-axe.png || true
           else
             echo "::warning::axe install failed; tap automation skipped"
             tail -20 /tmp/axe-install.log || true

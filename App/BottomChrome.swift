@@ -19,7 +19,7 @@ struct BottomChrome: View {
     @State private var menuAppeared = false
     /// 面板內容實測高度：面板高度 = min(內容, 上限)，橫向/鍵盤時可捲動不溢出
     @State private var suggestionsContentHeight: CGFloat = 60
-    @State private var menuContentHeight: CGFloat = 200
+    @State private var menuContentHeight: CGFloat = 520
     @State private var remoteSuggestions: [String] = []
     @State private var suggestTask: Task<Void, Never>?
 
@@ -34,8 +34,19 @@ struct BottomChrome: View {
                 suggestionsPanel
                 searchRow
             } else if store.showMenu {
-                menuPanel
-                circleRow(capsuleVisible: false)
+                // Safari 式形變：面板底邊錨定在膠囊原本的位置，
+                // 玻璃從底部膠囊往上拉長展開成整塊面板（同
+                // glassEffectID "address" matchedGeometry），
+                // 左右圓形按鈕縮小淡出、被面板吸收；關閉時
+                // 整塊玻璃縮回膠囊。舊版把面板疊在圓形列上方，
+                // 形變落點離觸發點太遠，看起來像面板整塊浮現。
+                ZStack(alignment: .bottom) {
+                    circleRow(capsuleVisible: false)
+                        .opacity(0)
+                        .scaleEffect(0.65)
+                        .allowsHitTesting(false)
+                    menuPanel
+                }
             } else if store.showOverview {
                 overviewToolbar
             } else if store.barMini {
@@ -176,7 +187,7 @@ struct BottomChrome: View {
     private var addressCapsule: some View {
         HStack(spacing: 4) {
             Button {
-                withAnimation(.spring(response: 0.52, dampingFraction: 0.76)) {
+                withAnimation(Anim.morph) {
                     store.showMenu = true
                 }
             } label: {
@@ -532,7 +543,8 @@ struct BottomChrome: View {
     // MARK: - 頁面選單（從膠囊 gooey 展開）
 
     private func closeMenu() {
-        withAnimation(.spring(response: 0.48, dampingFraction: 0.8)) {
+        // 與開啟同一條 spring，玻璃縮回膠囊的節奏對稱
+        withAnimation(Anim.morph) {
             store.showMenu = false
         }
     }
