@@ -884,20 +884,26 @@ struct PageContainer: View {
                 // 捲動時內容鑽進狀態列區被原生 soft edge effect 真模糊。
                 GeometryReader { geo in
                     VStack(spacing: 0) {
-                        WebTabView(tab: tab, topInset: topInset + 8,
+                        // 網站自帶底部欄時改用「frame 下移＋contentInset.top=0」：
+                        // contentInset.top=55 會把 fixed 底部欄渲染位置推到
+                        // frame 底邊以下（run #35 實測：frame 高 714、紅色
+                        // 導航只在 y=713 露一條線，YouTube 底部欄完全被裁），
+                        // 再怎麼縮 frame 都只是把那條線往上移、欄本體永遠
+                        // 在 frame 外。改成 frame 頂邊下移到狀態列下方
+                        // （offset topInset+8）、高度扣掉工具列與頂部偏移、
+                        // contentInset.top=0，fixed 底部欄底緣正好落在
+                        // 工具列上方且完整在 frame 內；頁面頂部與網站自帶
+                        // fixed 頂欄位置不變（仍在狀態列下方）。一般網站
+                        // 維持全幅＋contentInset.top 做頂部真模糊。
+                        WebTabView(tab: tab,
+                                   topInset: tab.hasSiteBottomBar ? 0 : topInset + 8,
                                    bottomAdditionalInset: tab.hasSiteBottomBar
                                        ? 0 : bottomAdditionalInset)
-                            // 網站自帶底部欄時 frame 再多內縮 30：
-                            // contentInset.top 把 fixed 底部欄往下推
-                            // （run #33 fixedtest navBot=825、紅線只露
-                            // 在工具列上緣；多縮 topInset+8=55 又變
-                            // navBot=689、底部欄上方留 55 空隙，run
-                            // #34），30 是兩次實測校準值，讓底部欄
-                            // 完整坐在工具列上方。
                             .frame(width: geo.size.width,
                                    height: max(0, geo.size.height
                                        - (tab.hasSiteBottomBar
-                                           ? bottomAdditionalInset + 30 : 0)))
+                                           ? bottomAdditionalInset + topInset + 8 : 0)))
+                            .offset(y: tab.hasSiteBottomBar ? topInset + 8 : 0)
                             .animation(Anim.morphFast, value: tab.hasSiteBottomBar)
                         Spacer(minLength: 0)
                     }
