@@ -1031,7 +1031,9 @@ final class TopBlurUIView: UIVisualEffectView {
               let filter = filterClass.perform(selector, with: "variableBlur")?
                 .takeUnretainedValue() as? NSObject
         else { return }
-        filter.setValue(22.0, forKey: "inputRadius")
+        // 半徑 14：22 在模擬器截圖糊成一片霧、文字形狀全消失；
+        // 14 仍明顯不可讀但保留內容形狀，接近 Safari 參考圖。
+        filter.setValue(14.0, forKey: "inputRadius")
         filter.setValue(true, forKey: "inputNormalizeEdges")
         filter.setValue(makeMaskImage(size: bounds.size),
                         forKey: "inputMaskImage")
@@ -1059,13 +1061,13 @@ final class TopBlurUIView: UIVisualEffectView {
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let image = renderer.image { context in
             let colors = [
-                UIColor.black.cgColor,
-                UIColor.black.withAlphaComponent(0.9).cgColor,
+                UIColor.black.withAlphaComponent(0.95).cgColor,
+                UIColor.black.withAlphaComponent(0.65).cgColor,
                 UIColor.black.withAlphaComponent(0).cgColor
             ] as CFArray
             guard let gradient = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                colors: colors, locations: [0, 0.6, 1]) else { return }
+                colors: colors, locations: [0, 0.55, 1]) else { return }
             context.cgContext.drawLinearGradient(
                 gradient,
                 start: CGPoint(x: 0, y: 0),

@@ -40,13 +40,11 @@ struct BottomChrome: View {
                 // 左右圓形按鈕縮小淡出、被面板吸收；關閉時
                 // 整塊玻璃縮回膠囊。舊版把面板疊在圓形列上方，
                 // 形變落點離觸發點太遠，看起來像面板整塊浮現。
-                ZStack(alignment: .bottom) {
-                    circleRow(capsuleVisible: false)
-                        .opacity(0)
-                        .scaleEffect(0.65)
-                        .allowsHitTesting(false)
-                    menuPanel
-                }
+                // 注意：不要在面板後面留 opacity 0 的 circleRow——
+                // 玻璃形狀不吃 opacity，左右圓形會在面板底角透出
+                // 幽靈圖示（2.0.7 模擬器截圖實測）。面板單獨存在，
+                // 底邊仍錨定膠囊位置，同 ID 形變照常發生。
+                menuPanel
             } else if store.showOverview {
                 overviewToolbar
             } else if store.barMini {
