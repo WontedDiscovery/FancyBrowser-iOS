@@ -15,7 +15,7 @@ permissions:
 jobs:
   build:
     name: Build FancyBrowser (arm64, iOS 26)
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 40
     env:
       GH_TOKEN: ${{ github.token }}
@@ -41,7 +41,7 @@ jobs:
           echo "iPhoneOS SDK path:    $SDK_PATH"
           SDK_MAJOR="${SDK_VERSION%%.*}"
           if [ "$SDK_MAJOR" -lt 26 ]; then
-            echo "::error::iPhoneOS SDK $SDK_VERSION is too old; this Liquid Glass project requires SDK 26+ (Xcode 26 / macos-26 runner)."
+            echo "::error::iPhoneOS SDK $SDK_VERSION is too old; this Liquid Glass project requires SDK 26+ (Xcode 26; selected from /Applications/Xcode_26*.app)."
             exit 1
           fi
           echo "SDK_PATH=$SDK_PATH" >> "$GITHUB_ENV"
