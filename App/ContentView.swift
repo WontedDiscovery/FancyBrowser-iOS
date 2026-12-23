@@ -668,6 +668,26 @@ struct ContentView: View {
                     store.showMenu = true
                 }
             }
+        } else if args.contains("-menumorph") {
+            // 選單形變中途截圖：2.0s 以 morph spring 開啟，
+            // workflow 在不同等待時間各截一張，抓玻璃拉長中途。
+            store.selectedTab.load(URL(string: "https://example.com")!)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                withAnimation(.spring(response: 0.52, dampingFraction: 0.80)) {
+                    store.showMenu = true
+                }
+            }
+        } else if args.contains("-menuclose") {
+            // 選單縮回中途截圖：先無動畫開啟，3.0s 以 morph 縮回。
+            store.selectedTab.load(URL(string: "https://example.com")!)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                store.showMenu = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                withAnimation(.spring(response: 0.52, dampingFraction: 0.80)) {
+                    store.showMenu = false
+                }
+            }
         } else if args.contains("-private") {
             _ = store.newTab(isPrivate: true, zoom: false)
         } else if args.contains("-library") {

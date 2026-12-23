@@ -233,6 +233,12 @@ jobs:
           shoot screenshot-tabs.png 10 -tabs
           shoot screenshot-search.png 8 -search
           shoot screenshot-menu.png 8 -menu
+          shoot screenshot-menumorph1.png 2.1 -menumorph
+          shoot screenshot-menumorph2.png 2.35 -menumorph
+          shoot screenshot-menumorph3.png 2.6 -menumorph
+          shoot screenshot-menuclose1.png 3.1 -menuclose
+          shoot screenshot-menuclose2.png 3.35 -menuclose
+          shoot screenshot-menuclose3.png 3.6 -menuclose
           shoot screenshot-private.png 6 -private
           shoot screenshot-library.png 6 -library
           shoot screenshot-settings.png 6 -settings
@@ -310,6 +316,10 @@ jobs:
             xcrun simctl io "$UDID" screenshot screenshot-returnflight-axe.png || true
             sleep 2
             xcrun simctl io "$UDID" screenshot screenshot-returned-axe.png || true
+            echo "-- relaunch fresh page for menu tap test"
+            xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+            xcrun simctl launch "$UDID" "$BUNDLE_ID" -web || true
+            sleep 6
             echo "-- tap ellipsis (expect menu glass morphing up from capsule, capture mid-flight)"
             tap_retry 105 778 "ellipsis" || true
             xcrun simctl io "$UDID" screenshot screenshot-menuflight-axe.png || true
