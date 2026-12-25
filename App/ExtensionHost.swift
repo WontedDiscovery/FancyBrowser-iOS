@@ -217,17 +217,25 @@ final class ExtensionManager: NSObject, ObservableObject {
         try controller.load(context)
         contexts[record.id] = context
         NSLog("[ext] controller loaded %@", record.id)
+        // controller.load 成功即清除 crash 標記；background 之後
+        // 就算 hang/被終止，也不該讓下次啟動誤判 crash 而停用。
+        UserDefaults.standard.removeObject(
+            forKey: Self.loadMarkerKey(record.id))
         // 既有分頁由 delegate openWindowsFor/windowAdapter 初始填入，
         // 不要再手動 didOpenTab/didActivateTab 重複通知。
         if webExtension.hasBackgroundContent {
-            // 直接 await，不取消 ObjC async 橋接；失敗 throw 被 catch，
-            // hang 住也只卡住這個 Task，不擋 UI。
-            do {
-                try await context.loadBackgroundContent()
-                log("「\(record.name)」background 已就緒")
-                NSLog("[ext] background ready %@", record.id)
-            } catch {
-                log("「\(record.name)」background 載入未完成：\(error.localizedDescription)")
+            // background 載入不擋 load 完成（模擬器實測可能久候）；
+            // 獨立 Task await，不取消 ObjC async 橋接，結果寫診斷。
+            let name = record.name
+            let extID = record.id
+            Task { @MainActor in
+                do {
+                    try await context.loadBackgroundContent()
+                    self.log("「\(name)」background 已就緒")
+                    NSLog("[ext] background ready %@", extID)
+                } catch {
+                    self.log("「\(name)」background 載入未完成：\(error.localizedDescription)")
+                }
             }
         }
         for error in context.errors {
