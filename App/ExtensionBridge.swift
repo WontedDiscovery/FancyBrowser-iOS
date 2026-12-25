@@ -275,26 +275,26 @@ extension ExtensionManager {
             throw BridgeError(message: "No tabs to group")
         }
         let options = message["options"] as? [String: Any] ?? [:]
-        let groupUUID: UUID
+        let targetGroupUUID: UUID
         if let existingID = intValue(options["groupId"]),
            let uuid = groupUUID(forIntID: existingID),
            store.groups.contains(where: { $0.id == uuid }) {
-            groupUUID = uuid
+            targetGroupUUID = uuid
         } else {
             let create = options["createProperties"] as? [String: Any] ?? [:]
             _ = create
             let name = record(for: extensionID)?.name ?? "擴充功能"
-            groupUUID = store.addGroup(name: name).id
+            targetGroupUUID = store.addGroup(name: name).id
         }
-        for tab in tabs { tab.groupID = groupUUID }
+        for tab in tabs { tab.groupID = targetGroupUUID }
         // 擴充功能建立/使用的群組即其授權工作區（安裝時已揭露 debugger 權限；
         // 使用者可在擴充功能頁隨時停止/撤銷）
         if var record = record(for: extensionID),
-           !record.debuggerGroupIDs.contains(groupUUID.uuidString) {
-            record.debuggerGroupIDs.append(groupUUID.uuidString)
+           !record.debuggerGroupIDs.contains(targetGroupUUID.uuidString) {
+            record.debuggerGroupIDs.append(targetGroupUUID.uuidString)
             replaceRecord(record)
         }
-        let intID = groupIntID(for: groupUUID)
+        let intID = groupIntID(for: targetGroupUUID)
         if let object = tabGroupObject(intID: intID) {
             pushEvent(extensionID: extensionID, event: "tabGroups.onCreated",
                       args: [object])
