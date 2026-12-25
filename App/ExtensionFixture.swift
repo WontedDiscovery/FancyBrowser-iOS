@@ -245,6 +245,9 @@ enum ExtensionFixture {
       row.textContent = (ok ? 'PASS ' : 'FAIL ') + name
         + (detail ? ' — ' + detail : '');
       results.appendChild(row);
+      document.getElementById('summary').textContent =
+        'RUNNING ' + passed + '/' + total + ' PASS';
+      window.scrollTo(0, document.body.scrollHeight);
     }
     function check(name, fn) {
       var timed = Promise.race([
