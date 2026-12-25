@@ -78,6 +78,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         let config = WKWebViewConfiguration()
         if isPrivate {
             config.websiteDataStore = .nonPersistent()
+        } else {
+            // 一般分頁 attach 擴充功能 controller（必須在 WKWebView
+            // 建立前設定，之後補掛不會有 content script）。
+            // 私密分頁不執行擴充功能。
+            config.webExtensionController = ExtensionManager.shared.controller
         }
         config.allowsInlineMediaPlayback = true
         config.preferences.javaScriptCanOpenWindowsAutomatically = true

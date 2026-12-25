@@ -282,6 +282,7 @@ struct SettingsSheet: View {
                     settingsLink("Userscript / 自訂 CSS", icon: "curlybraces", sheet: .userscripts)
                     settingsLink("已隱藏元素規則", icon: "eye.slash.fill", sheet: .zapRules)
                     settingsLink("開發者工具", icon: "hammer.fill", sheet: .devTools)
+                    settingsLink("擴充功能", icon: "puzzlepiece.extension.fill", sheet: .extensions)
                 }
 
                 Section {

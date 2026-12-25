@@ -1,0 +1,954 @@
+import SwiftUI
+import UIKit
+import WebKit
+
+/// Chrome 擴充功能宿主：一個 WKWebExtensionController 管理全部已啟用
+/// 擴充功能。一般分頁在建立時 attach controller；私密分頁不 attach、
+/// 不出現在 extension 的 tab/window 模型裡。
+/// 所有方法假設在 main thread 呼叫（UI 與 WebKit delegate 皆然）。
+final class ExtensionManager: NSObject, ObservableObject {
+    static let shared = ExtensionManager()
+
+    let controller: WKWebExtensionController
+    weak var store: BrowserStore?
+
+    @Published var records: [InstalledExtension] = []
+    @Published var loadStates: [String: String] = [:]
+    @Published var diagnosticLog: [String] = []
+    @Published var activityLog: [String] = []
+    /// 底部抽屜目前顯示的 panel（extension ID），nil = 關閉
+    @Published var panelExtensionID: String?
+    @Published var popupExtensionID: String?
+    @Published var optionsExtensionID: String?
+    @Published var pendingPrompt: ExtensionPermissionPrompt?
+    /// debugger 目前 attach 中的分頁（extension ID -> tab UUIDs）
+    @Published var debuggerAttached: [String: Set<UUID>] = [:]
+
+    var contexts: [String: WKWebExtensionContext] = [:]
+    var panelWebViews: [String: WKWebView] = [:]
+    var popupActions: [String: WKWebExtension.Action] = [:]
+    var optionsWebViews: [String: WKWebView] = [:]
+    var tabAdapters: [UUID: ExtensionTabAdapter] = [:]
+    lazy var windowAdapter = ExtensionWindowAdapter(manager: self)
+    var eventPorts: [String: [WKWebExtension.MessagePort]] = [:]
+    var contextMenuItems: [String: [[String: Any]]] = [:]
+    var sessionStorage: [String: [String: Any]] = [:]
+    var panelOptionsByExtension: [String: [String: Any]] = [:]
+    var panelBehaviorByExtension: [String: [String: Any]] = [:]
+    /// 擴充功能自己建立的分頁（debugger 授權範圍的一部分）
+    var createdTabIDs: [String: Set<UUID>] = [:]
+    /// Argon 群組 UUID -> Chrome tabGroups 整數 ID
+    var groupIntIDs: [UUID: Int] = [:]
+    private var nextGroupIntID = 1
+    private var promptQueue: [ExtensionPermissionPrompt] = []
+    private var didStartLoading = false
+
+    private static let recordsKey = "extensions.v1"
+    private static let groupMapKey = "extensions.groupMap.v1"
+    private static let controllerID =
+        UUID(uuidString: "A7E5C0DE-1234-4ABC-9DEF-0123456789AB")!
+
+    override init() {
+        let configuration = WKWebExtensionController.Configuration(
+            identifier: Self.controllerID)
+        controller = WKWebExtensionController(configuration: configuration)
+        super.init()
+        controller.delegate = self
+        loadRecords()
+        loadGroupMap()
+    }
+
+    // MARK: 記錄持久化
+
+    private func loadRecords() {
+        guard let data = UserDefaults.standard.data(forKey: Self.recordsKey),
+              let decoded = try? JSONDecoder().decode([InstalledExtension].self,
+                                                      from: data) else { return }
+        records = decoded
+    }
+
+    func saveRecords() {
+        if let data = try? JSONEncoder().encode(records) {
+            UserDefaults.standard.set(data, forKey: Self.recordsKey)
+        }
+    }
+
+    private func loadGroupMap() {
+        guard let raw = UserDefaults.standard.dictionary(forKey: Self.groupMapKey)
+                as? [String: Int] else { return }
+        for (key, value) in raw {
+            if let uuid = UUID(uuidString: key) {
+                groupIntIDs[uuid] = value
+                nextGroupIntID = max(nextGroupIntID, value + 1)
+            }
+        }
+    }
+
+    func saveGroupMap() {
+        let raw = Dictionary(uniqueKeysWithValues:
+            groupIntIDs.map { ($0.key.uuidString, $0.value) })
+        UserDefaults.standard.set(raw, forKey: Self.groupMapKey)
+    }
+
+    func groupIntID(for uuid: UUID) -> Int {
+        if let existing = groupIntIDs[uuid] { return existing }
+        let value = nextGroupIntID
+        nextGroupIntID += 1
+        groupIntIDs[uuid] = value
+        saveGroupMap()
+        return value
+    }
+
+    func groupUUID(forIntID intID: Int) -> UUID? {
+        groupIntIDs.first(where: { $0.value == intID })?.key
+    }
+
+    func record(for id: String) -> InstalledExtension? {
+        records.first(where: { $0.id == id })
+    }
+
+    func log(_ message: String) {
+        let stamp = Self.timeFormatter.string(from: Date())
+        diagnosticLog.append("[\(stamp)] \(message)")
+        if diagnosticLog.count > 300 {
+            diagnosticLog = Array(diagnosticLog.suffix(300))
+        }
+    }
+
+    func logActivity(_ message: String) {
+        let stamp = Self.timeFormatter.string(from: Date())
+        activityLog.append("[\(stamp)] \(message)")
+        if activityLog.count > 300 {
+            activityLog = Array(activityLog.suffix(300))
+        }
+        log(message)
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    // MARK: 啟動與載入
+
+    /// store 建立後呼叫一次：載入全部已啟用擴充功能。
+    func startIfNeeded() {
+        guard !didStartLoading else { return }
+        didStartLoading = true
+        for record in records where record.enabled {
+            Task { await load(record) }
+        }
+    }
+
+    @MainActor
+    func load(_ record: InstalledExtension) async {
+        guard contexts[record.id] == nil else { return }
+        loadStates[record.id] = "載入中…"
+        do {
+            try await loadOnce(record)
+            loadStates[record.id] = "已載入"
+            log("已載入擴充功能「\(record.name)」\(record.version)")
+        } catch {
+            log("載入「\(record.name)」失敗：\(error.localizedDescription)")
+            // 降級重試：嚴格 patch（只留 WebKit 認識的 key/權限）
+            if record.patchLevel == 0 {
+                do {
+                    try ExtensionPackage.repatch(record, level: 1)
+                    var updated = record
+                    updated.patchLevel = 1
+                    replaceRecord(updated)
+                    try await loadOnce(updated)
+                    loadStates[record.id] = "已載入（嚴格相容模式）"
+                    log("「\(record.name)」以嚴格相容模式載入成功")
+                    return
+                } catch {
+                    log("嚴格模式重試仍失敗：\(error.localizedDescription)")
+                }
+            }
+            loadStates[record.id] = "載入失敗：\(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
+    private func loadOnce(_ record: InstalledExtension) async throws {
+        let patched = ExtensionPackage.patchedURL(for: record)
+        let webExtension = try await WKWebExtension(resourceBaseURL: patched)
+        let context = WKWebExtensionContext(for: webExtension)
+        context.uniqueIdentifier = record.id
+        // 讓擴充功能看到 Chrome 形狀的 origin（登入/配對是否接受待實機驗證）
+        if let base = URL(string: "chrome-extension://\(record.id)/") {
+            context.baseURL = base
+        }
+        context.isInspectable = true
+        context.hasAccessToPrivateData = false
+        // 安裝確認時使用者已看過權限清單：一次授予 manifest 要求的權限
+        for permission in webExtension.requestedPermissions {
+            context.setPermissionStatus(.grantedExplicitly, for: permission)
+        }
+        for pattern in webExtension.requestedPermissionMatchPatterns {
+            context.setPermissionStatus(.grantedExplicitly, for: pattern)
+        }
+        try controller.load(context)
+        contexts[record.id] = context
+        // 讓既有一般分頁進入此 context 的模型
+        if let store {
+            for tab in store.tabs where !tab.isPrivate {
+                controller.didOpenTab(adapter(for: tab))
+            }
+            if !store.selectedTab.isPrivate {
+                controller.didActivateTab(adapter(for: store.selectedTab),
+                                          previousActiveTab: nil)
+            }
+        }
+        if webExtension.hasBackgroundContent {
+            // background 就緒不等於 context 載入；逾時不擋 UI，記錄診斷
+            let loadTask = Task { try await context.loadBackgroundContent() }
+            let timeout = Task {
+                try await Task.sleep(nanoseconds: 20_000_000_000)
+                loadTask.cancel()
+            }
+            do {
+                try await loadTask.value
+                log("「\(record.name)」background 已就緒")
+            } catch {
+                log("「\(record.name)」background 載入未完成：\(error.localizedDescription)")
+            }
+            timeout.cancel()
+        }
+        for error in context.errors {
+            log("「\(record.name)」context 錯誤：\(error.localizedDescription)")
+        }
+    }
+
+    func unload(_ record: InstalledExtension) {
+        if let context = contexts[record.id] {
+            try? controller.unload(context)
+            contexts[record.id] = nil
+        }
+        panelWebViews[record.id] = nil
+        popupActions[record.id] = nil
+        optionsWebViews[record.id] = nil
+        eventPorts[record.id]?.forEach { $0.disconnect() }
+        eventPorts[record.id] = nil
+        debuggerAttached[record.id] = nil
+        if panelExtensionID == record.id { panelExtensionID = nil }
+        loadStates[record.id] = "已停用"
+        log("已停用擴充功能「\(record.name)」")
+    }
+
+    func setEnabled(_ enabled: Bool, for record: InstalledExtension) {
+        var updated = record
+        updated.enabled = enabled
+        replaceRecord(updated)
+        if enabled {
+            Task { await load(updated) }
+        } else {
+            unload(updated)
+        }
+    }
+
+    func remove(_ record: InstalledExtension) {
+        unload(record)
+        records.removeAll(where: { $0.id == record.id })
+        saveRecords()
+        try? FileManager.default.removeItem(
+            at: ExtensionPackage.folderURL(for: record))
+        loadStates[record.id] = nil
+        log("已移除擴充功能「\(record.name)」")
+    }
+
+    func install(_ prepared: PreparedExtensionPackage) throws -> InstalledExtension {
+        if let existing = record(for: prepared.extensionID) {
+            unload(existing)
+            records.removeAll(where: { $0.id == existing.id })
+        }
+        let record = try ExtensionPackage.install(prepared)
+        records.append(record)
+        saveRecords()
+        log("已安裝擴充功能「\(record.name)」\(record.version)（\(record.sourceDescription)）")
+        Task { await load(record) }
+        return record
+    }
+
+    func replaceRecord(_ updated: InstalledExtension) {
+        if let index = records.firstIndex(where: { $0.id == updated.id }) {
+            records[index] = updated
+        } else {
+            records.append(updated)
+        }
+        saveRecords()
+    }
+
+    // MARK: 分頁模型通知（由 BrowserStore 呼叫）
+
+    func adapter(for tab: BrowserTab) -> ExtensionTabAdapter {
+        if let existing = tabAdapters[tab.id] { return existing }
+        let adapter = ExtensionTabAdapter(tab: tab, manager: self)
+        tabAdapters[tab.id] = adapter
+        return adapter
+    }
+
+    func tabOpened(_ tab: BrowserTab) {
+        guard !tab.isPrivate, !contexts.isEmpty else { return }
+        controller.didOpenTab(adapter(for: tab))
+    }
+
+    func tabClosed(_ tab: BrowserTab) {
+        guard !tab.isPrivate else { return }
+        if let adapter = tabAdapters[tab.id] {
+            controller.didCloseTab(adapter, windowIsClosing: false)
+            tabAdapters[tab.id] = nil
+        }
+        for id in debuggerAttached.keys {
+            debuggerAttached[id]?.remove(tab.id)
+        }
+    }
+
+    func tabActivated(_ tab: BrowserTab, previous: BrowserTab?) {
+        guard !tab.isPrivate, !contexts.isEmpty else { return }
+        let previousAdapter = previous.flatMap {
+            $0.isPrivate ? nil : adapter(for: $0)
+        }
+        controller.didActivateTab(adapter(for: tab),
+                                  previousActiveTab: previousAdapter)
+    }
+
+    func tabPropertiesChanged(_ tab: BrowserTab,
+                              _ properties: WKWebExtension.TabChangedProperties) {
+        guard !tab.isPrivate, !contexts.isEmpty else { return }
+        controller.didChangeTabProperties(properties, for: adapter(for: tab))
+    }
+
+    /// 一般分頁（extension 可見的集合，順序即 index）
+    var visibleTabs: [BrowserTab] {
+        store?.tabs.filter { !$0.isPrivate } ?? []
+    }
+
+    // MARK: Panel / Popup / Options 呈現
+
+    func openPanel(extensionID: String) {
+        guard let record = record(for: extensionID) else { return }
+        if record.panelPath == nil {
+            // 沒有 side panel 的擴充功能退回 action popup
+            performAction(extensionID: extensionID)
+            return
+        }
+        _ = panelWebView(for: record)
+        panelExtensionID = extensionID
+        pushEvent(extensionID: extensionID, event: "sidePanel.onOpened",
+                  args: [["windowId": 1, "path": record.panelPath ?? ""]])
+        log("開啟「\(record.name)」panel")
+    }
+
+    func closePanel() {
+        if let id = panelExtensionID {
+            pushEvent(extensionID: id, event: "sidePanel.onClosed",
+                      args: [["windowId": 1]])
+        }
+        panelExtensionID = nil
+    }
+
+    func panelWebView(for record: InstalledExtension) -> WKWebView? {
+        if let existing = panelWebViews[record.id] { return existing }
+        guard let context = contexts[record.id],
+              let path = record.panelPath else { return nil }
+        let webView = WKWebView(frame: .zero,
+                                configuration: context.webViewConfiguration)
+        webView.allowsBackForwardNavigationGestures = true
+        if let url = URL(string: path, relativeTo: context.baseURL) {
+            webView.load(URLRequest(url: url))
+        }
+        panelWebViews[record.id] = webView
+        return webView
+    }
+
+    func performAction(extensionID: String) {
+        guard let context = contexts[extensionID],
+              let store, !store.selectedTab.isPrivate else { return }
+        context.userGesturePerformed(in: adapter(for: store.selectedTab))
+        context.performAction(for: adapter(for: store.selectedTab))
+    }
+
+    func openOptions(extensionID: String) {
+        guard let record = record(for: extensionID),
+              let context = contexts[extensionID] else { return }
+        if optionsWebViews[extensionID] == nil {
+            let webView = WKWebView(frame: .zero,
+                                    configuration: context.webViewConfiguration)
+            if let url = context.optionsPageURL
+                ?? record.optionsPath.flatMap({ URL(string: $0, relativeTo: context.baseURL) }) {
+                webView.load(URLRequest(url: url))
+            }
+            optionsWebViews[extensionID] = webView
+        }
+        optionsExtensionID = extensionID
+    }
+
+    // MARK: 事件推播（connectNative port）
+
+    func pushEvent(extensionID: String, event: String, args: [Any]) {
+        guard let ports = eventPorts[extensionID], !ports.isEmpty else { return }
+        let message: [String: Any] = ["event": event, "args": args]
+        for port in ports where !port.isDisconnected {
+            Task { try? await port.sendMessage(message) }
+        }
+    }
+
+    // MARK: 權限詢問佇列
+
+    func enqueuePrompt(_ prompt: ExtensionPermissionPrompt) {
+        promptQueue.append(prompt)
+        if pendingPrompt == nil {
+            pendingPrompt = promptQueue.removeFirst()
+        }
+        // 90 秒未回應視為拒絕，避免擴充功能永久卡住
+        DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in
+            self?.resolvePrompt(prompt, granted: false, timedOut: true)
+        }
+    }
+
+    func resolvePrompt(_ prompt: ExtensionPermissionPrompt, granted: Bool,
+                       timedOut: Bool = false) {
+        guard !prompt.resolved else { return }
+        prompt.resolved = true
+        if timedOut {
+            log("權限詢問逾時，已拒絕：\(prompt.title)")
+        }
+        prompt.completion(granted)
+        promptQueue.removeAll(where: { $0.id == prompt.id })
+        if pendingPrompt?.id == prompt.id {
+            pendingPrompt = promptQueue.isEmpty ? nil : promptQueue.removeFirst()
+        }
+    }
+}
+
+final class ExtensionPermissionPrompt: Identifiable {
+    let id = UUID()
+    let title: String
+    let detail: String
+    let completion: (Bool) -> Void
+    var resolved = false
+
+    init(title: String, detail: String, completion: @escaping (Bool) -> Void) {
+        self.title = title
+        self.detail = detail
+        self.completion = completion
+    }
+}
+
+// MARK: - Tab / Window adapter
+
+final class ExtensionTabAdapter: NSObject, WKWebExtensionTab {
+    weak var tab: BrowserTab?
+    weak var manager: ExtensionManager?
+    private var observations: [NSKeyValueObservation] = []
+
+    init(tab: BrowserTab, manager: ExtensionManager) {
+        self.tab = tab
+        self.manager = manager
+        super.init()
+        let webView = tab.webView
+        observations = [
+            webView.observe(\.title) { [weak self] _, _ in
+                self?.notify([.title])
+            },
+            webView.observe(\.url) { [weak self] _, _ in
+                self?.notify([.URL])
+            },
+            webView.observe(\.isLoading) { [weak self] _, _ in
+                self?.notify([.loading])
+            }
+        ]
+    }
+
+    private func notify(_ properties: WKWebExtension.TabChangedProperties) {
+        guard let tab, let manager else { return }
+        DispatchQueue.main.async {
+            manager.tabPropertiesChanged(tab, properties)
+        }
+    }
+
+    func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
+        manager?.windowAdapter
+    }
+
+    func indexInWindow(for context: WKWebExtensionContext) -> Int {
+        guard let tab, let manager else { return 0 }
+        return manager.visibleTabs.firstIndex(where: { $0.id == tab.id }) ?? 0
+    }
+
+    func parentTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? {
+        nil
+    }
+
+    func setParentTab(_ parentTab: (any WKWebExtensionTab)?,
+                      for context: WKWebExtensionContext,
+                      completionHandler: @escaping ((any Error)?) -> Void) {
+        completionHandler(nil)
+    }
+
+    func webView(for context: WKWebExtensionContext) -> WKWebView? {
+        tab?.webView
+    }
+
+    func title(for context: WKWebExtensionContext) -> String? {
+        tab?.title
+    }
+
+    func isPinned(for context: WKWebExtensionContext) -> Bool {
+        tab?.pinned ?? false
+    }
+
+    func setPinned(_ pinned: Bool, for context: WKWebExtensionContext,
+                   completionHandler: @escaping ((any Error)?) -> Void) {
+        tab?.pinned = pinned
+        completionHandler(nil)
+    }
+
+    func isReaderModeAvailable(for context: WKWebExtensionContext) -> Bool {
+        false
+    }
+
+    func isReaderModeActive(for context: WKWebExtensionContext) -> Bool {
+        false
+    }
+
+    func setReaderModeActive(_ active: Bool, for context: WKWebExtensionContext,
+                             completionHandler: @escaping ((any Error)?) -> Void) {
+        completionHandler(NSError(
+            domain: "ArgonExtension", code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "Reader mode is not exposed to extensions in Argon"]))
+    }
+
+    func isPlayingAudio(for context: WKWebExtensionContext) -> Bool {
+        false
+    }
+
+    func isMuted(for context: WKWebExtensionContext) -> Bool {
+        false
+    }
+
+    func setMuted(_ muted: Bool, for context: WKWebExtensionContext,
+                  completionHandler: @escaping ((any Error)?) -> Void) {
+        completionHandler(NSError(
+            domain: "ArgonExtension", code: 2,
+            userInfo: [NSLocalizedDescriptionKey: "Tab muting is not supported in Argon"]))
+    }
+
+    func size(for context: WKWebExtensionContext) -> CGSize {
+        tab?.webView.bounds.size ?? UIScreen.main.bounds.size
+    }
+
+    func zoomFactor(for context: WKWebExtensionContext) -> Double {
+        Double(tab?.webView.pageZoom ?? 1)
+    }
+
+    func setZoomFactor(_ zoomFactor: Double, for context: WKWebExtensionContext,
+                       completionHandler: @escaping ((any Error)?) -> Void) {
+        tab?.webView.pageZoom = CGFloat(zoomFactor)
+        completionHandler(nil)
+    }
+
+    func url(for context: WKWebExtensionContext) -> URL? {
+        tab?.webView.url
+    }
+
+    func pendingURL(for context: WKWebExtensionContext) -> URL? {
+        nil
+    }
+
+    func isLoadingComplete(for context: WKWebExtensionContext) -> Bool {
+        !(tab?.isLoading ?? false)
+    }
+
+    func detectWebpageLocale(for context: WKWebExtensionContext,
+                             completionHandler: @escaping (Locale?, (any Error)?) -> Void) {
+        completionHandler(Locale.current, nil)
+    }
+
+    func loadURL(_ url: URL, for context: WKWebExtensionContext,
+                 completionHandler: @escaping ((any Error)?) -> Void) {
+        tab?.load(url)
+        completionHandler(nil)
+    }
+
+    func reload(fromOrigin: Bool, for context: WKWebExtensionContext,
+                completionHandler: @escaping ((any Error)?) -> Void) {
+        tab?.reload()
+        completionHandler(nil)
+    }
+
+    func goBack(for context: WKWebExtensionContext,
+                completionHandler: @escaping ((any Error)?) -> Void) {
+        tab?.goBack()
+        completionHandler(nil)
+    }
+
+    func goForward(for context: WKWebExtensionContext,
+                   completionHandler: @escaping ((any Error)?) -> Void) {
+        tab?.goForward()
+        completionHandler(nil)
+    }
+
+    func activate(for context: WKWebExtensionContext,
+                  completionHandler: @escaping ((any Error)?) -> Void) {
+        if let tab, let store = manager?.store {
+            store.selectTab(tab)
+        }
+        completionHandler(nil)
+    }
+
+    func isSelected(for context: WKWebExtensionContext) -> Bool {
+        guard let tab, let store = manager?.store else { return false }
+        return store.selectedID == tab.id
+    }
+
+    func setSelected(_ selected: Bool, for context: WKWebExtensionContext,
+                     completionHandler: @escaping ((any Error)?) -> Void) {
+        if selected, let tab, let store = manager?.store {
+            store.selectTab(tab)
+        }
+        completionHandler(nil)
+    }
+
+    func duplicate(using configuration: WKWebExtension.TabConfiguration,
+                   for context: WKWebExtensionContext,
+                   completionHandler: @escaping ((any WKWebExtensionTab)?, (any Error)?) -> Void) {
+        guard let tab, let store = manager?.store, let manager else {
+            completionHandler(nil, NSError(
+                domain: "ArgonExtension", code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "Tab is no longer available"]))
+            return
+        }
+        let copy = store.newTab(isPrivate: false, url: tab.currentURL,
+                                zoom: false, select: configuration.shouldBeActive)
+        copy.groupID = tab.groupID
+        completionHandler(manager.adapter(for: copy), nil)
+    }
+
+    func close(for context: WKWebExtensionContext,
+               completionHandler: @escaping ((any Error)?) -> Void) {
+        if let tab, let store = manager?.store {
+            store.closeTab(tab, recordClosed: false)
+        }
+        completionHandler(nil)
+    }
+
+    func takeSnapshot(using configuration: WKSnapshotConfiguration,
+                      for context: WKWebExtensionContext,
+                      completionHandler: @escaping (UIImage?, (any Error)?) -> Void) {
+        guard let webView = tab?.webView else {
+            completionHandler(nil, NSError(
+                domain: "ArgonExtension", code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "Tab is no longer available"]))
+            return
+        }
+        webView.takeSnapshot(with: configuration) { image, error in
+            completionHandler(image, error)
+        }
+    }
+
+    func shouldGrantPermissionsOnUserGesture(
+        for context: WKWebExtensionContext) -> Bool {
+        true
+    }
+
+    func shouldBypassPermissions(for context: WKWebExtensionContext) -> Bool {
+        false
+    }
+}
+
+final class ExtensionWindowAdapter: NSObject, WKWebExtensionWindow {
+    weak var manager: ExtensionManager?
+
+    init(manager: ExtensionManager) {
+        self.manager = manager
+        super.init()
+    }
+
+    func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
+        guard let manager else { return [] }
+        return manager.visibleTabs.map { manager.adapter(for: $0) }
+    }
+
+    func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? {
+        guard let manager, let store = manager.store,
+              !store.selectedTab.isPrivate else { return nil }
+        return manager.adapter(for: store.selectedTab)
+    }
+
+    func windowType(for context: WKWebExtensionContext) -> WKWebExtension.WindowType {
+        .normal
+    }
+
+    func windowState(for context: WKWebExtensionContext) -> WKWebExtension.WindowState {
+        .normal
+    }
+
+    func setWindowState(_ windowState: WKWebExtension.WindowState,
+                        for context: WKWebExtensionContext,
+                        completionHandler: @escaping ((any Error)?) -> Void) {
+        completionHandler(nil)
+    }
+
+    func isPrivate(for context: WKWebExtensionContext) -> Bool {
+        false
+    }
+
+    func frame(for context: WKWebExtensionContext) -> CGRect {
+        UIScreen.main.bounds
+    }
+
+    func setFrame(_ frame: CGRect, for context: WKWebExtensionContext,
+                  completionHandler: @escaping ((any Error)?) -> Void) {
+        completionHandler(nil)
+    }
+
+    func focus(for context: WKWebExtensionContext,
+               completionHandler: @escaping ((any Error)?) -> Void) {
+        completionHandler(nil)
+    }
+
+    func close(for context: WKWebExtensionContext,
+               completionHandler: @escaping ((any Error)?) -> Void) {
+        completionHandler(NSError(
+            domain: "ArgonExtension", code: 5,
+            userInfo: [NSLocalizedDescriptionKey: "Closing the Argon window from an extension is not supported"]))
+    }
+}
+
+// MARK: - WKWebExtensionControllerDelegate
+
+extension ExtensionManager: WKWebExtensionControllerDelegate {
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        openWindowsFor extensionContext: WKWebExtensionContext
+    ) -> [any WKWebExtensionWindow] {
+        [windowAdapter]
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        focusedWindowFor extensionContext: WKWebExtensionContext
+    ) -> (any WKWebExtensionWindow)? {
+        windowAdapter
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        openNewTabUsing configuration: WKWebExtension.TabConfiguration,
+        for extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping ((any WKWebExtensionTab)?, (any Error)?) -> Void
+    ) {
+        guard let store else {
+            completionHandler(nil, NSError(
+                domain: "ArgonExtension", code: 6,
+                userInfo: [NSLocalizedDescriptionKey: "Browser is not ready"]))
+            return
+        }
+        let tab = store.newTab(isPrivate: false, url: configuration.url,
+                               zoom: false, select: configuration.shouldBeActive)
+        tab.pinned = configuration.shouldBePinned
+        if let id = extensionContext.uniqueIdentifier {
+            createdTabIDs[id, default: []].insert(tab.id)
+            log("擴充功能建立分頁：\(configuration.url?.absoluteString ?? "起始頁")")
+        }
+        completionHandler(adapter(for: tab), nil)
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        openNewWindowUsing configuration: WKWebExtension.WindowConfiguration,
+        for extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping ((any WKWebExtensionWindow)?, (any Error)?) -> Void
+    ) {
+        if configuration.shouldBePrivate {
+            completionHandler(nil, NSError(
+                domain: "ArgonExtension", code: 7,
+                userInfo: [NSLocalizedDescriptionKey: "Private windows are not exposed to extensions in Argon"]))
+            log("拒絕擴充功能開啟私密視窗")
+            return
+        }
+        // iPhone 單視窗：新視窗要求對映為新分頁
+        if let store {
+            let urls = configuration.tabURLs.isEmpty ? [nil] : configuration.tabURLs.map { Optional($0) }
+            for url in urls {
+                let tab = store.newTab(isPrivate: false, url: url,
+                                       zoom: false,
+                                       select: configuration.shouldBeFocused)
+                if let id = extensionContext.uniqueIdentifier {
+                    createdTabIDs[id, default: []].insert(tab.id)
+                }
+            }
+        }
+        completionHandler(windowAdapter, nil)
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        openOptionsPageFor extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        if let id = extensionContext.uniqueIdentifier {
+            openOptions(extensionID: id)
+            completionHandler(nil)
+        } else {
+            completionHandler(NSError(
+                domain: "ArgonExtension", code: 8,
+                userInfo: [NSLocalizedDescriptionKey: "Unknown extension"]))
+        }
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        presentActionPopup action: WKWebExtension.Action,
+        for context: WKWebExtensionContext,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        if let id = context.uniqueIdentifier {
+            popupActions[id] = action
+            popupExtensionID = id
+            completionHandler(nil)
+        } else {
+            completionHandler(NSError(
+                domain: "ArgonExtension", code: 9,
+                userInfo: [NSLocalizedDescriptionKey: "Unknown extension"]))
+        }
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        didUpdate action: WKWebExtension.Action,
+        forExtensionContext extensionContext: WKWebExtensionContext
+    ) {
+        objectWillChange.send()
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        promptForPermissions permissions: Set<WKWebExtension.Permission>,
+        in tab: (any WKWebExtensionTab)?,
+        for extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping (Set<WKWebExtension.Permission>, Date?) -> Void
+    ) {
+        let name = extensionName(for: extensionContext)
+        let list = permissions.map { $0.rawValue }.sorted().joined(separator: ", ")
+        log("「\(name)」要求權限：\(list)")
+        enqueuePrompt(ExtensionPermissionPrompt(
+            title: "「\(name)」要求權限",
+            detail: list) { granted in
+                completionHandler(granted ? permissions : [], nil)
+            })
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        promptForPermissionToAccess urls: Set<URL>,
+        in tab: (any WKWebExtensionTab)?,
+        for extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping (Set<URL>, Date?) -> Void
+    ) {
+        let name = extensionName(for: extensionContext)
+        let list = urls.map { $0.absoluteString }.sorted().joined(separator: "\n")
+        log("「\(name)」要求存取網站：\(list)")
+        enqueuePrompt(ExtensionPermissionPrompt(
+            title: "「\(name)」要求存取網站",
+            detail: list) { granted in
+                completionHandler(granted ? urls : [], nil)
+            })
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        promptForPermissionMatchPatterns matchPatterns: Set<WKWebExtension.MatchPattern>,
+        in tab: (any WKWebExtensionTab)?,
+        for extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping (Set<WKWebExtension.MatchPattern>, Date?) -> Void
+    ) {
+        let name = extensionName(for: extensionContext)
+        let list = matchPatterns.map { $0.string }.sorted().joined(separator: "\n")
+        log("「\(name)」要求網站存取範圍：\(list)")
+        enqueuePrompt(ExtensionPermissionPrompt(
+            title: "「\(name)」要求網站存取範圍",
+            detail: list) { granted in
+                completionHandler(granted ? matchPatterns : [], nil)
+            })
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        sendMessage message: Any,
+        toApplicationWithIdentifier applicationIdentifier: String?,
+        for extensionContext: WKWebExtensionContext,
+        replyHandler: @escaping (Any?, (any Error)?) -> Void
+    ) {
+        guard applicationIdentifier == ExtensionCompat.bridgeAppID else {
+            // iPhone 上沒有桌面 native messaging host，誠實回錯誤並記錄
+            log("nativeMessaging 呼叫未支援的 host：\(applicationIdentifier ?? "(nil)")")
+            replyHandler(nil, NSError(
+                domain: "ArgonExtension", code: 10,
+                userInfo: [NSLocalizedDescriptionKey:
+                    "Native messaging host '\(applicationIdentifier ?? "")' is not available in Argon"]))
+            return
+        }
+        guard let id = extensionContext.uniqueIdentifier,
+              let dict = message as? [String: Any] else {
+            replyHandler(nil, NSError(
+                domain: "ArgonExtension", code: 11,
+                userInfo: [NSLocalizedDescriptionKey: "Malformed bridge message"]))
+            return
+        }
+        Task { @MainActor in
+            do {
+                let reply = try await self.handleBridge(extensionID: id, message: dict)
+                replyHandler(reply, nil)
+            } catch let error as BridgeError {
+                replyHandler(["__argonError": error.message], nil)
+            } catch {
+                replyHandler(["__argonError": error.localizedDescription], nil)
+            }
+        }
+    }
+
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        connectUsing port: WKWebExtension.MessagePort,
+        for extensionContext: WKWebExtensionContext,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        guard port.applicationIdentifier == ExtensionCompat.bridgeAppID,
+              let id = extensionContext.uniqueIdentifier else {
+            log("nativeMessaging port 連向未支援的 host：\(port.applicationIdentifier ?? "(nil)")")
+            completionHandler(NSError(
+                domain: "ArgonExtension", code: 12,
+                userInfo: [NSLocalizedDescriptionKey:
+                    "Native messaging host is not available in Argon"]))
+            return
+        }
+        eventPorts[id, default: []].append(port)
+        port.messageHandler = { [weak self] message, _ in
+            guard let self, let dict = message as? [String: Any],
+                  let kind = dict["kind"] as? String, kind != "port.hello"
+            else { return }
+            Task { @MainActor in
+                _ = try? await self.handleBridge(extensionID: id, message: dict)
+            }
+        }
+        port.disconnectHandler = { [weak self] _ in
+            self?.eventPorts[id]?.removeAll(where: { $0 === port })
+        }
+        completionHandler(nil)
+    }
+
+    func extensionName(for context: WKWebExtensionContext) -> String {
+        if let id = context.uniqueIdentifier, let record = record(for: id) {
+            return record.name
+        }
+        return context.webExtension.displayName ?? "擴充功能"
+    }
+}
+
+struct BridgeError: Error {
+    var message: String
+}

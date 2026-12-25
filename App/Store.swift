@@ -69,6 +69,7 @@ enum ActiveSheet: Identifiable {
     case devTools
     case qrScanner
     case pageControls
+    case extensions
     var id: String {
         switch self {
         case .history: return "history"
@@ -84,6 +85,7 @@ enum ActiveSheet: Identifiable {
         case .devTools: return "devTools"
         case .qrScanner: return "qrScanner"
         case .pageControls: return "pageControls"
+        case .extensions: return "extensions"
         }
     }
 }
@@ -199,6 +201,10 @@ final class BrowserStore: ObservableObject {
         selectedID = first.id
         loadPersisted()
         wire(first)
+        // 擴充功能宿主：controller 已在 BrowserTab 建立時 attach，
+        // 這裡接上 store 並載入已啟用的擴充功能。
+        ExtensionManager.shared.store = self
+        ExtensionManager.shared.startIfNeeded()
     }
 
     var selectedTab: BrowserTab {
@@ -215,6 +221,7 @@ final class BrowserStore: ObservableObject {
 
     private func wire(_ tab: BrowserTab) {
         tab.store = self
+        ExtensionManager.shared.tabOpened(tab)
         tab.onConsoleLog = { [weak self] line in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -262,16 +269,21 @@ final class BrowserStore: ObservableObject {
     }
 
     @discardableResult
-    func newTab(isPrivate: Bool, url: URL? = nil, zoom: Bool = true) -> BrowserTab {
+    func newTab(isPrivate: Bool, url: URL? = nil, zoom: Bool = true,
+                select: Bool = true) -> BrowserTab {
+        let previous = selectedTab
         let tab = BrowserTab(isPrivate: isPrivate)
         wire(tab)
         tabs.append(tab)
-        selectedID = tab.id
-        barMini = false
+        if select {
+            selectedID = tab.id
+            barMini = false
+            ExtensionManager.shared.tabActivated(tab, previous: previous)
+        }
         if let url {
             tab.load(url)
         }
-        if zoom {
+        if zoom && select {
             newTabZoomID = tab.id
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
                 if self?.newTabZoomID == tab.id { self?.newTabZoomID = nil }
@@ -293,6 +305,7 @@ final class BrowserStore: ObservableObject {
             showToast("已關閉分頁", icon: "xmark.circle", undoClose: true)
         }
         let wasSelected = tab.id == selectedID
+        ExtensionManager.shared.tabClosed(tab)
         tabs.remove(at: index)
         if tabs.isEmpty {
             let fresh = BrowserTab(isPrivate: false)
@@ -322,10 +335,12 @@ final class BrowserStore: ObservableObject {
 
     func selectTab(_ tab: BrowserTab) {
         guard tab.id != selectedID else { return }
+        let previous = selectedTab
         selectedID = tab.id
         barMini = false
         lastScrollOffset = nil
         Haptics.select()
+        ExtensionManager.shared.tabActivated(tab, previous: previous)
     }
 
     func selectAdjacent(offset: Int) {

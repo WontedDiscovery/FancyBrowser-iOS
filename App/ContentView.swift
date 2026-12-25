@@ -4,6 +4,7 @@ import LocalAuthentication
 
 struct ContentView: View {
     @StateObject private var store = BrowserStore()
+    @ObservedObject private var extensionManager = ExtensionManager.shared
     @Namespace private var glassNamespace
 
     @State private var pageDragOffset: CGFloat = 0
@@ -163,6 +164,19 @@ struct ContentView: View {
                     .zIndex(6)
                 }
 
+                // 擴充功能 panel 底部抽屜（sidePanel 對映）
+                if let panelID = extensionManager.panelExtensionID,
+                   let record = extensionManager.record(for: panelID) {
+                    VStack(spacing: 0) {
+                        Spacer()
+                        ExtensionPanelDrawer(record: record)
+                            .frame(height: geo.size.height * 0.66)
+                    }
+                    .ignoresSafeArea(edges: .bottom)
+                    .transition(.move(edge: .bottom))
+                    .zIndex(6.5)
+                }
+
                 // 私密分頁 Face ID 鎖
                 if store.settings.privateLock, store.isPrivateMode, !privateUnlocked {
                     privateLockOverlay
@@ -262,7 +276,38 @@ struct ContentView: View {
                 }
             case .pageControls:
                 PageControlsSheet(store: store, tab: store.selectedTab)
+            case .extensions:
+                ExtensionsSheet(store: store)
             }
+        }
+        .sheet(item: Binding(
+            get: { extensionManager.popupExtensionID.map {
+                ExtensionSheetBox(id: $0) } },
+            set: { extensionManager.popupExtensionID = $0?.id })) { box in
+            ExtensionPopupSheet(extensionID: box.id)
+        }
+        .sheet(item: Binding(
+            get: { extensionManager.optionsExtensionID.map {
+                ExtensionSheetBox(id: $0) } },
+            set: { extensionManager.optionsExtensionID = $0?.id })) { box in
+            ExtensionOptionsSheet(extensionID: box.id)
+        }
+        .alert(extensionManager.pendingPrompt?.title ?? "擴充功能要求權限",
+               isPresented: Binding(
+                   get: { extensionManager.pendingPrompt != nil },
+                   set: { _ in })) {
+            Button("允許") {
+                if let prompt = extensionManager.pendingPrompt {
+                    extensionManager.resolvePrompt(prompt, granted: true)
+                }
+            }
+            Button("拒絕", role: .cancel) {
+                if let prompt = extensionManager.pendingPrompt {
+                    extensionManager.resolvePrompt(prompt, granted: false)
+                }
+            }
+        } message: {
+            Text(extensionManager.pendingPrompt?.detail ?? "")
         }
         .background { keyboardShortcuts }
         .onChange(of: store.particleBurst?.serial) { _, serial in
@@ -693,6 +738,23 @@ struct ContentView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                 withAnimation(.spring(response: 0.52, dampingFraction: 0.80)) {
                     store.showMenu = false
+                }
+            }
+        } else if args.contains("-exttest") || args.contains("-extpanel")
+                    || args.contains("-extensions") {
+            // 擴充功能探針：安裝自備測試 fixture（僅模擬器驗證用）
+            ExtensionFixture.installIfNeeded()
+            store.selectedTab.load(URL(string: "https://example.com")!)
+            if args.contains("-extensions") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                    store.activeSheet = .extensions
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                    if let record = ExtensionFixture.record() {
+                        ExtensionManager.shared.openPanel(
+                            extensionID: record.id)
+                    }
                 }
             }
         } else if args.contains("-private") {
@@ -1141,4 +1203,9 @@ final class TopBlurUIView: UIVisualEffectView {
         }
         return image.cgImage
     }
+}
+
+
+struct ExtensionSheetBox: Identifiable {
+    var id: String
 }

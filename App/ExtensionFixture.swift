@@ -1,0 +1,410 @@
+import Foundation
+import Compression
+
+/// 我們自己的 MV3 測試擴充功能（非任何第三方套件），供模擬器探針
+/// 驗證匯入/載入、panel、storage、scripting、tabs、tabGroups、
+/// debugger 子集。只經 launch argument 安裝，不進正式使用者流程。
+enum ExtensionFixture {
+    static let name = "Argon 測試擴充功能"
+
+    static var files: [String: Data] {
+        let manifest: [String: Any] = [
+            "manifest_version": 3,
+            "name": name,
+            "version": "1.0.0",
+            "description": "Argon extension host self-test fixture",
+            "permissions": ["storage", "scripting", "tabs", "tabGroups",
+                            "debugger", "sidePanel", "contextMenus",
+                            "notifications", "alarms"],
+            "host_permissions": ["<all_urls>"],
+            "background": ["service_worker": "background.js"],
+            "action": ["default_popup": "popup.html",
+                       "default_title": name],
+            "side_panel": ["default_path": "panel.html"],
+            "options_page": "options.html",
+            "content_scripts": [[
+                "matches": ["<all_urls>"],
+                "js": ["content.js"],
+                "run_at": "document_idle"
+            ]]
+        ]
+        let manifestData = try! JSONSerialization.data(
+            withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+        return [
+            "manifest.json": manifestData,
+            "background.js": Data(backgroundJS.utf8),
+            "panel.html": Data(panelHTML.utf8),
+            "popup.html": Data(popupHTML.utf8),
+            "options.html": Data(optionsHTML.utf8),
+            "content.js": Data(contentJS.utf8)
+        ]
+    }
+
+    /// 經完整 zip 解析路徑安裝（stored + 一個 deflate entry 驗證 inflate）
+    @MainActor
+    static func installIfNeeded() {
+        let manager = ExtensionManager.shared
+        if manager.records.contains(where: { $0.name == name }) {
+            if let record = manager.records.first(where: { $0.name == name }),
+               !record.enabled {
+                manager.setEnabled(true, for: record)
+            }
+            return
+        }
+        do {
+            let zip = makeZip(files: files, deflateEntry: "panel.html")
+            let prepared = try ExtensionPackage.prepare(
+                data: zip, sourceDescription: "內建測試 fixture（探針）")
+            _ = try manager.install(prepared)
+            manager.log("測試 fixture 已安裝")
+        } catch {
+            manager.log("測試 fixture 安裝失敗：\(error.localizedDescription)")
+        }
+    }
+
+    static func record() -> InstalledExtension? {
+        ExtensionManager.shared.records.first(where: { $0.name == name })
+    }
+
+    // MARK: 最小 zip 寫入（測試用）
+
+    private static func makeZip(files: [String: Data],
+                                deflateEntry: String) -> Data {
+        var zip = Data()
+        var central = Data()
+        for (path, content) in files.sorted(by: { $0.key < $1.key }) {
+            let nameBytes = Data(path.utf8)
+            let useDeflate = path == deflateEntry
+            let stored = useDeflate ? deflate(content) : content
+            let method: UInt16 = useDeflate ? 8 : 0
+            let crc = crc32(content)
+            let localOffset = zip.count
+            zip.appendLE(UInt32(0x04034b50))
+            zip.appendLE(UInt16(20))
+            zip.appendLE(UInt16(0x0800))  // UTF-8 flag
+            zip.appendLE(method)
+            zip.appendLE(UInt16(0))  // time
+            zip.appendLE(UInt16(0x21))  // date 1980-01-01
+            zip.appendLE(crc)
+            zip.appendLE(UInt32(stored.count))
+            zip.appendLE(UInt32(content.count))
+            zip.appendLE(UInt16(nameBytes.count))
+            zip.appendLE(UInt16(0))
+            zip.append(nameBytes)
+            zip.append(stored)
+
+            central.appendLE(UInt32(0x02014b50))
+            central.appendLE(UInt16(20))
+            central.appendLE(UInt16(20))
+            central.appendLE(UInt16(0x0800))
+            central.appendLE(method)
+            central.appendLE(UInt16(0))
+            central.appendLE(UInt16(0x21))
+            central.appendLE(crc)
+            central.appendLE(UInt32(stored.count))
+            central.appendLE(UInt32(content.count))
+            central.appendLE(UInt16(nameBytes.count))
+            central.appendLE(UInt16(0))  // extra
+            central.appendLE(UInt16(0))  // comment
+            central.appendLE(UInt16(0))  // disk
+            central.appendLE(UInt16(0))  // internal attrs
+            central.appendLE(UInt32(0))  // external attrs
+            central.appendLE(UInt32(localOffset))
+            central.append(nameBytes)
+        }
+        let centralOffset = zip.count
+        zip.append(central)
+        zip.appendLE(UInt32(0x06054b50))
+        zip.appendLE(UInt16(0))
+        zip.appendLE(UInt16(0))
+        zip.appendLE(UInt16(files.count))
+        zip.appendLE(UInt16(files.count))
+        zip.appendLE(UInt32(central.count))
+        zip.appendLE(UInt32(centralOffset))
+        zip.appendLE(UInt16(0))
+        return zip
+    }
+
+    private static func deflate(_ data: Data) -> Data {
+        let capacity = data.count + 1024
+        var output = Data(count: capacity)
+        let written = output.withUnsafeMutableBytes { dst -> Int in
+            data.withUnsafeBytes { src -> Int in
+                guard let dstBase = dst.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                      let srcBase = src.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                else { return 0 }
+                return compression_encode_buffer(dstBase, capacity,
+                                                 srcBase, data.count, nil,
+                                                 COMPRESSION_ZLIB)
+            }
+        }
+        return output.prefix(written)
+    }
+
+    private static func crc32(_ data: Data) -> UInt32 {
+        var table: [UInt32] = []
+        for i in 0..<256 {
+            var c = UInt32(i)
+            for _ in 0..<8 {
+                c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1
+            }
+            table.append(c)
+        }
+        var crc: UInt32 = 0xFFFFFFFF
+        for byte in data {
+            crc = table[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8)
+        }
+        return crc ^ 0xFFFFFFFF
+    }
+
+    // MARK: fixture 內容
+
+    private static let backgroundJS = """
+    chrome.runtime.onInstalled.addListener(function () {
+      chrome.storage.local.set({ installedAt: Date.now() });
+    });
+    if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
+      chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
+    }
+    if (chrome.contextMenus) {
+      chrome.contextMenus.create({
+        id: 'argon-fixture-menu',
+        title: 'Argon 測試選單',
+        contexts: ['page']
+      });
+    }
+    """
+
+    private static let contentJS = """
+    (function () {
+      if (document.getElementById('argon-fixture-banner')) return;
+      var banner = document.createElement('div');
+      banner.id = 'argon-fixture-banner';
+      banner.textContent = 'Argon 測試擴充功能 content script 已注入';
+      banner.style.cssText = 'position:fixed;top:60px;left:12px;right:12px;'
+        + 'z-index:2147483647;background:#0a84ff;color:#fff;padding:10px 14px;'
+        + 'border-radius:12px;font:600 15px -apple-system,sans-serif;'
+        + 'text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.25)';
+      document.documentElement.appendChild(banner);
+      document.documentElement.dataset.argonFixture = 'injected';
+    })();
+    """
+
+    private static let panelHTML = """
+    <!DOCTYPE html>
+    <html lang="zh-Hant">
+    <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Argon 測試 Panel</title>
+    <style>
+      body { font: 15px -apple-system, sans-serif; margin: 16px;
+             color: #111; background: #fff; }
+      h1 { font-size: 19px; margin: 0 0 4px; }
+      p { color: #666; margin: 0 0 14px; font-size: 13px; }
+      .row { padding: 7px 10px; border-radius: 9px; margin: 5px 0;
+             background: #f2f2f7; font-family: ui-monospace, monospace;
+             font-size: 13px; word-break: break-all; }
+      .pass { background: #e3f6e8; }
+      .fail { background: #fde8e8; }
+      #summary { font-weight: 700; font-size: 16px; margin-top: 14px; }
+    </style></head>
+    <body>
+    <h1>Argon 測試 Panel</h1>
+    <p>自動執行擴充功能宿主自檢，結果逐項顯示。</p>
+    <div id="results"></div>
+    <div id="summary">RUNNING…</div>
+    <script>
+    (function () {
+      var results = document.getElementById('results');
+      var passed = 0, total = 0;
+      function report(name, ok, detail) {
+        total++;
+        if (ok) passed++;
+        var row = document.createElement('div');
+        row.className = 'row ' + (ok ? 'pass' : 'fail');
+        row.textContent = (ok ? 'PASS ' : 'FAIL ') + name
+          + (detail ? ' — ' + detail : '');
+        results.appendChild(row);
+      }
+      function check(name, fn) {
+        return Promise.resolve().then(fn).then(function (detail) {
+          report(name, true, detail);
+        }).catch(function (e) {
+          report(name, false, String(e && e.message || e));
+        });
+      }
+      function assert(cond, message) {
+        if (!cond) throw new Error(message || 'assertion failed');
+      }
+      var currentTab = null;
+      var groupId = null;
+
+      async function run() {
+        await check('runtime.id', function () {
+          assert(chrome.runtime.id && chrome.runtime.id.length === 32,
+                 'id=' + chrome.runtime.id);
+          return chrome.runtime.id;
+        });
+        await check('storage.local set/get', async function () {
+          await chrome.storage.local.set({ probe: 'argon-ok' });
+          var got = await chrome.storage.local.get('probe');
+          assert(got.probe === 'argon-ok', JSON.stringify(got));
+          return got.probe;
+        });
+        await check('storage.session set/get', async function () {
+          assert(chrome.storage.session, 'no storage.session');
+          await chrome.storage.session.set({ s: 42 });
+          var got = await chrome.storage.session.get('s');
+          assert(got.s === 42, JSON.stringify(got));
+          return '42';
+        });
+        await check('sidePanel.getOptions (bridge)', async function () {
+          assert(chrome.sidePanel, 'no sidePanel');
+          var options = await chrome.sidePanel.getOptions({});
+          return JSON.stringify(options);
+        });
+        await check('tabs.query active', async function () {
+          var tabs = await chrome.tabs.query(
+            { active: true, currentWindow: true });
+          assert(tabs.length >= 1, 'no active tab');
+          currentTab = tabs[0];
+          assert('groupId' in currentTab, 'groupId missing');
+          return 'tab ' + currentTab.id + ' groupId=' + currentTab.groupId
+            + ' url=' + (currentTab.url || '');
+        });
+        await check('tabs.create/remove', async function () {
+          var tab = await chrome.tabs.create(
+            { url: 'https://example.org/', active: false });
+          assert(tab && typeof tab.id === 'number', 'no tab id');
+          var all = await chrome.tabs.query({});
+          assert(all.length >= 2, 'count=' + all.length);
+          await chrome.tabs.remove(tab.id);
+          return 'created+removed tab ' + tab.id;
+        });
+        await check('tabs.group + tabGroups.query/update', async function () {
+          assert(chrome.tabs.group, 'no tabs.group');
+          assert(chrome.tabGroups, 'no tabGroups');
+          groupId = await chrome.tabs.group({ tabIds: [currentTab.id] });
+          assert(typeof groupId === 'number' && groupId > 0,
+                 'groupId=' + groupId);
+          var groups = await chrome.tabGroups.query({});
+          assert(groups.some(function (g) { return g.id === groupId; }),
+                 JSON.stringify(groups));
+          var updated = await chrome.tabGroups.update(groupId,
+            { title: '測試群組', color: 'blue' });
+          assert(updated.title === '測試群組', JSON.stringify(updated));
+          return 'group ' + groupId;
+        });
+        await check('scripting.executeScript', async function () {
+          var frames = await chrome.scripting.executeScript({
+            target: { tabId: currentTab.id },
+            func: function () {
+              document.title = 'Argon scripting OK';
+              return document.documentElement.dataset.argonFixture || 'no-banner';
+            }
+          });
+          assert(frames && frames[0], 'no result');
+          return 'content-script marker=' + frames[0].result;
+        });
+        await check('debugger attach + Runtime.evaluate', async function () {
+          assert(chrome.debugger, 'no debugger');
+          await chrome.debugger.attach({ tabId: currentTab.id }, '1.3');
+          var reply = await chrome.debugger.sendCommand(
+            { tabId: currentTab.id }, 'Runtime.evaluate',
+            { expression: '1 + 2', returnByValue: true });
+          assert(reply && reply.result && reply.result.value === 3,
+                 JSON.stringify(reply));
+          return '1+2=3';
+        });
+        await check('debugger Page.captureScreenshot', async function () {
+          var reply = await chrome.debugger.sendCommand(
+            { tabId: currentTab.id }, 'Page.captureScreenshot', {});
+          assert(reply && reply.data && reply.data.length > 1000,
+                 'data len=' + (reply && reply.data && reply.data.length));
+          return 'png base64 ' + reply.data.length + ' chars';
+        });
+        await check('debugger unsupported command errors', async function () {
+          try {
+            await chrome.debugger.sendCommand({ tabId: currentTab.id },
+              'Emulation.setDeviceMetricsOverride', { width: 400 });
+          } catch (e) {
+            return 'error: ' + e.message;
+          }
+          throw new Error('expected error, got success');
+        });
+        await check('debugger getTargets + detach', async function () {
+          var targets = await chrome.debugger.getTargets();
+          assert(targets.length >= 1, 'no targets');
+          assert(targets.some(function (t) { return t.attached; }),
+                 JSON.stringify(targets));
+          await chrome.debugger.detach({ tabId: currentTab.id });
+          return targets.length + ' targets';
+        });
+        await check('contextMenus.create', async function () {
+          assert(chrome.contextMenus, 'no contextMenus');
+          chrome.contextMenus.create({
+            id: 'argon-fixture-panel-menu',
+            title: 'Panel 測試選單', contexts: ['page']
+          });
+          return 'created';
+        });
+        await check('notifications.create', async function () {
+          assert(chrome.notifications, 'no notifications');
+          var id = await chrome.notifications.create('argon-fixture', {
+            type: 'basic', title: 'Argon 測試', message: '通知路徑正常'
+          });
+          return String(id);
+        });
+        await check('permissions.contains debugger', async function () {
+          var granted = await chrome.permissions.contains(
+            { permissions: ['debugger'] });
+          assert(granted === true, 'granted=' + granted);
+          return 'true';
+        });
+        document.getElementById('summary').textContent =
+          'DONE ' + passed + '/' + total + ' PASS';
+      }
+      run();
+    })();
+    </script>
+    </body></html>
+    """
+
+    private static let popupHTML = """
+    <!DOCTYPE html>
+    <html lang="zh-Hant"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>body{font:15px -apple-system,sans-serif;margin:18px}</style>
+    </head><body>
+    <h2>Argon 測試 Popup</h2>
+    <p>action popup 由宿主呈現。</p>
+    <button id="open">開啟 Panel</button>
+    <script>
+    document.getElementById('open').addEventListener('click', async function () {
+      var tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (chrome.sidePanel && tabs[0]) {
+        await chrome.sidePanel.open({ tabId: tabs[0].id });
+      }
+    });
+    </script>
+    </body></html>
+    """
+
+    private static let optionsHTML = """
+    <!DOCTYPE html>
+    <html lang="zh-Hant"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>body{font:15px -apple-system,sans-serif;margin:18px}</style>
+    </head><body>
+    <h2>Argon 測試選項頁</h2>
+    <p>options page 由宿主以 extension context 設定載入。</p>
+    </body></html>
+    """
+}
+
+private extension Data {
+    mutating func appendLE<T: FixedWidthInteger>(_ value: T) {
+        var little = value.littleEndian
+        Swift.withUnsafeBytes(of: &little) { append(contentsOf: $0) }
+    }
+}

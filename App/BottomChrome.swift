@@ -587,7 +587,7 @@ struct BottomChrome: View {
     private var menuItems: [MenuItem] {
         let hasPage = tab.currentURL != nil
         let isFav = tab.currentURL.map { store.isFavorite(urlString: $0.absoluteString) } ?? false
-        return [
+        var items: [MenuItem] = [
             MenuItem(id: "favorite",
                      title: isFav ? "移除最愛" : "加入最愛",
                      icon: isFav ? "star.fill" : "star",
@@ -694,6 +694,14 @@ struct BottomChrome: View {
                     store.activeSheet = .qrScanner
                 }
             },
+            MenuItem(id: "extensions", title: "擴充功能",
+                     icon: "puzzlepiece.extension.fill",
+                     tint: .indigo) {
+                closeMenu()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    store.activeSheet = .extensions
+                }
+            },
             MenuItem(id: "settings", title: "設定", icon: "gearshape.fill",
                      tint: .blue) {
                 closeMenu()
@@ -702,6 +710,28 @@ struct BottomChrome: View {
                 }
             }
         ]
+        // 有 panel 的已啟用擴充功能：選單直接開抽屜（聊天面板一步到位）
+        if let panelRecord = ExtensionManager.shared.records.first(where: {
+            $0.enabled && $0.panelPath != nil
+        }) {
+            items.insert(MenuItem(
+                id: "extensionPanel",
+                title: panelRecord.name,
+                icon: "sidebar.right",
+                tint: .indigo,
+                isOn: ExtensionManager.shared.panelExtensionID == panelRecord.id) {
+                closeMenu()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    if ExtensionManager.shared.panelExtensionID == panelRecord.id {
+                        ExtensionManager.shared.closePanel()
+                    } else {
+                        ExtensionManager.shared.openPanel(
+                            extensionID: panelRecord.id)
+                    }
+                }
+            }, at: items.count - 2)
+        }
+        return items
     }
 
     /// 面板形變容器：底邊錨定，面板寬高由 menuProgress 從
