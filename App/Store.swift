@@ -273,8 +273,8 @@ final class BrowserStore: ObservableObject {
                 select: Bool = true) -> BrowserTab {
         let previous = selectedTab
         let tab = BrowserTab(isPrivate: isPrivate)
-        wire(tab)
         tabs.append(tab)
+        wire(tab)
         if select {
             selectedID = tab.id
             barMini = false
@@ -321,12 +321,12 @@ final class BrowserStore: ObservableObject {
 
     func duplicateTab(_ tab: BrowserTab) {
         let copy = BrowserTab(isPrivate: tab.isPrivate)
-        wire(copy)
         if let index = tabs.firstIndex(where: { $0.id == tab.id }) {
             tabs.insert(copy, at: index + 1)
         } else {
             tabs.append(copy)
         }
+        wire(copy)
         if let url = tab.currentURL {
             copy.load(url)
         }

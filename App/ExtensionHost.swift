@@ -137,14 +137,38 @@ final class ExtensionManager: NSObject, ObservableObject {
         guard !didStartLoading else { return }
         didStartLoading = true
         for record in records where record.enabled {
+            // crash-loop 防護：上次載入標記還在 = 載入時 crash，
+            // 先停用該擴充功能，讓 app 能進去處理，不要鎖死啟動。
+            if UserDefaults.standard.bool(
+                forKey: Self.loadMarkerKey(record.id)) {
+                UserDefaults.standard.removeObject(
+                    forKey: Self.loadMarkerKey(record.id))
+                var disabled = record
+                disabled.enabled = false
+                replaceRecord(disabled)
+                loadStates[record.id] = "已自動停用（上次載入時異常結束）"
+                log("「\(record.name)」上次載入時異常結束，已自動停用")
+                continue
+            }
             Task { await load(record) }
         }
+    }
+
+    private static func loadMarkerKey(_ id: String) -> String {
+        "extensions.loadInProgress.\(id)"
     }
 
     @MainActor
     func load(_ record: InstalledExtension) async {
         guard contexts[record.id] == nil else { return }
         loadStates[record.id] = "載入中…"
+        UserDefaults.standard.set(true,
+                                  forKey: Self.loadMarkerKey(record.id))
+        UserDefaults.standard.synchronize()
+        defer {
+            UserDefaults.standard.removeObject(
+                forKey: Self.loadMarkerKey(record.id))
+        }
         do {
             try await loadOnce(record)
             loadStates[record.id] = "已載入"
@@ -176,10 +200,10 @@ final class ExtensionManager: NSObject, ObservableObject {
         let webExtension = try await WKWebExtension(resourceBaseURL: patched)
         let context = WKWebExtensionContext(for: webExtension)
         context.uniqueIdentifier = record.id
-        // 讓擴充功能看到 Chrome 形狀的 origin（登入/配對是否接受待實機驗證）
-        if let base = URL(string: "chrome-extension://\(record.id)/") {
-            context.baseURL = base
-        }
+        // 注意：不要覆寫 context.baseURL 為 chrome-extension://。
+        // 2.0.9 模擬器驗證顯示載入時 app 直接 crash 並形成啟動 crash loop；
+        // 保留 WebKit 預設 webkit-extension:// origin，runtime.id 仍為 Chrome ID。
+        NSLog("[ext] context ready %@", record.id)
         context.isInspectable = true
         context.hasAccessToPrivateData = false
         // 安裝確認時使用者已看過權限清單：一次授予 manifest 要求的權限
@@ -189,32 +213,22 @@ final class ExtensionManager: NSObject, ObservableObject {
         for pattern in webExtension.requestedPermissionMatchPatterns {
             context.setPermissionStatus(.grantedExplicitly, for: pattern)
         }
+        NSLog("[ext] controller.load %@", record.id)
         try controller.load(context)
         contexts[record.id] = context
-        // 讓既有一般分頁進入此 context 的模型
-        if let store {
-            for tab in store.tabs where !tab.isPrivate {
-                controller.didOpenTab(adapter(for: tab))
-            }
-            if !store.selectedTab.isPrivate {
-                controller.didActivateTab(adapter(for: store.selectedTab),
-                                          previousActiveTab: nil)
-            }
-        }
+        NSLog("[ext] controller loaded %@", record.id)
+        // 既有分頁由 delegate openWindowsFor/windowAdapter 初始填入，
+        // 不要再手動 didOpenTab/didActivateTab 重複通知。
         if webExtension.hasBackgroundContent {
-            // background 就緒不等於 context 載入；逾時不擋 UI，記錄診斷
-            let loadTask = Task { try await context.loadBackgroundContent() }
-            let timeout = Task {
-                try await Task.sleep(nanoseconds: 20_000_000_000)
-                loadTask.cancel()
-            }
+            // 直接 await，不取消 ObjC async 橋接；失敗 throw 被 catch，
+            // hang 住也只卡住這個 Task，不擋 UI。
             do {
-                try await loadTask.value
+                try await context.loadBackgroundContent()
                 log("「\(record.name)」background 已就緒")
+                NSLog("[ext] background ready %@", record.id)
             } catch {
                 log("「\(record.name)」background 載入未完成：\(error.localizedDescription)")
             }
-            timeout.cancel()
         }
         for error in context.errors {
             log("「\(record.name)」context 錯誤：\(error.localizedDescription)")
