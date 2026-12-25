@@ -193,7 +193,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// 保留區模式下 frame 內縮、innerHeight 變小，底部欄仍貼齊
     /// 新的 viewport 底，偵測結果穩定不震盪。
     static let bottomBarDetectJS = """
-    (function(){ if (window.__fancyBottomBar) return; window.__fancyBottomBar = true;
+    (function(){ if (window.__fancyBottomBar) {
+        // 已注入過：SPA 導航/載入完成時宿主重觸發一次偵測
+        if (window.__fancyBottomBarDetect) window.__fancyBottomBarDetect();
+        return;
+      }
+      window.__fancyBottomBar = true;
       var lastSent = null, hits = 0, misses = 0;
       function isBottomNav(el, W, H){
         if (el === document.body || el === document.documentElement) return false;
@@ -277,9 +282,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         if (timer) return;
         timer = setTimeout(function(){ timer = null; detect(); }, 600);
       }
+      window.__fancyBottomBarDetect = detect;
       detect();
       var n = 0;
-      var iv = setInterval(function(){ detect(); if (++n > 20) clearInterval(iv); }, 700);
+      var iv = setInterval(function(){ detect(); if (++n > 40) clearInterval(iv); }, 700);
       try {
         new MutationObserver(schedule).observe(document.documentElement,
           {childList: true, subtree: true});
@@ -495,6 +501,10 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // 載入完成後再觸發一次底部欄偵測（SPA/延遲渲染的網站
+        // 底部導航可能在 documentEnd 之後才出現）
+        webView.evaluateJavaScript(Self.bottomBarDetectJS,
+                                   completionHandler: nil)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.title = webView.title ?? self.title

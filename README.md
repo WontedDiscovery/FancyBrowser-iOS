@@ -3,7 +3,7 @@
 [![Build unsigned IPA](https://github.com/WontedDiscovery/FancyBrowser-iOS/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/WontedDiscovery/FancyBrowser-iOS/actions/workflows/build-ipa.yml)
 
 原生 iOS 26 瀏覽器，SwiftUI + WKWebView，主打 Liquid Glass 真形變過渡動畫。
-顯示名「Argon」（原流光瀏覽器，2.0.2 改名；bundle id 不變可覆蓋安裝保留資料），bundle id `com.wonteddiscovery.fancybrowser`，繁體中文介面。版本 2.0.9。
+顯示名「Argon」（原流光瀏覽器，2.0.2 改名；bundle id 不變可覆蓋安裝保留資料），bundle id `com.wonteddiscovery.fancybrowser`，繁體中文介面。版本 2.0.10。
 
 ## 功能
 
@@ -18,7 +18,7 @@
 - aA 頁面控制（縮放 50–300%、強制深色、頁面統計、單站 JS/內容封鎖開關）
 - 匯出 PDF / Web Archive / 列印 / 分享；下載管理 + QuickLook 預覽
 - Userscript/自訂 CSS 管理器、開發者工具（console 攔截、執行 JS、檢視原始碼）
-- Chrome 擴充功能原型支援（2.0.9）：WKWebExtension 載入 MV3/MV2，從「檔案」匯入 .zip/.crx 或輸入 Chrome Web Store ID 安裝（驗證 ID/權限）；一般分頁執行、私密分頁不執行；sidePanel 為底部抽屜、popup/options 原生呈現、tabGroups 對映分頁群組、debugger CDP 子集（限授權群組、可停止、活動記錄）、診斷頁可複製診斷文字。第三方擴充功能登入/配對相容性待實機驗證；Argon 不內建任何第三方擴充功能
+- Chrome 擴充功能原型支援（2.0.9 引入，2.0.10 修 panel 黑屏）：WKWebExtension 載入 MV3/MV2，從「檔案」匯入 .zip/.crx 或輸入 Chrome Web Store ID 安裝（驗證 ID/權限）；一般分頁執行、私密分頁不執行；sidePanel 為底部抽屜、popup/options 原生呈現、tabGroups 對映分頁群組、debugger CDP 子集（限授權群組、可停止、活動記錄）、診斷頁可複製診斷文字；panel 含載入/失敗可見狀態與重新載入，navigator.serviceWorker 相容 stub 涵蓋 panel 與其內嵌 frame。第三方擴充功能登入/配對相容性待實機驗證；Argon 不內建任何第三方擴充功能
 - 鍵盤快捷鍵 ⌘T/W/L/R/F/[/]/⇧T/⇧P/D（iPad/外接鍵盤）
 - 起始頁區塊可自訂（最愛/最常造訪/隱私報告/閱讀列表/最近關閉）；**最愛預設空白，絕不預填網站**
 - 桌面版網站切換、頁面內尋找、下載存到「文件/Downloads」

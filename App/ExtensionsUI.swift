@@ -182,7 +182,9 @@ struct ExtensionsSheet: View {
             string: "https://clients2.google.com/service/update2/crx")!
         components.queryItems = [
             URLQueryItem(name: "response", value: "redirect"),
-            URLQueryItem(name: "prodversion", value: "131.0.0.0"),
+            // prodversion 太舊會拿到 204 空回應（新擴充功能要求
+            // minimum_chrome_version 137+），拉到 145
+            URLQueryItem(name: "prodversion", value: "145.0.0.0"),
             URLQueryItem(name: "acceptformat", value: "crx2,crx3"),
             URLQueryItem(name: "x", value: "id=\(id)&installsource=ondemand&uc")
         ]
@@ -191,7 +193,7 @@ struct ExtensionsSheet: View {
             var request = URLRequest(url: url)
             request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
                              + "AppleWebKit/537.36 (KHTML, like Gecko) "
-                             + "Chrome/131.0.0.0 Safari/537.36",
+                             + "Chrome/145.0.0.0 Safari/537.36",
                              forHTTPHeaderField: "User-Agent")
             let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse,
@@ -498,6 +500,20 @@ struct ExtensionDiagnosticsView: View {
             lines.append("  panel=\(record.panelPath ?? "無") "
                          + "popup=\(record.popupPath ?? "無") "
                          + "options=\(record.optionsPath ?? "無")")
+            switch manager.panelStates[record.id] {
+            case .loading:
+                lines.append("  panel 狀態: 載入中")
+            case .finished:
+                lines.append("  panel 狀態: 已載入完成")
+            case .failed(let reason):
+                lines.append("  panel 狀態: 載入失敗 \(reason)")
+            case .none:
+                lines.append("  panel 狀態: 尚未開啟")
+            }
+            if let webView = manager.panelWebViews[record.id] {
+                lines.append("  panel URL: \(webView.url?.absoluteString ?? "無")"
+                             + " isLoading=\(webView.isLoading)")
+            }
             if let context = manager.contexts[record.id] {
                 lines.append("  baseURL=\(context.baseURL.absoluteString)")
                 lines.append("  已授權權限: \(context.currentPermissions.map { $0.rawValue }.sorted().joined(separator: ","))")
@@ -548,6 +564,14 @@ struct ExtensionPanelDrawer: View {
                 }
                 Spacer()
                 Button {
+                    manager.reloadPanel(extensionID: record.id)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityLabel("重新載入 Panel")
+                Button {
                     manager.closePanel()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -560,7 +584,47 @@ struct ExtensionPanelDrawer: View {
             .padding(.vertical, 8)
             Divider()
             if let webView = manager.panelWebView(for: record) {
-                ExtensionWebViewHost(webView: webView)
+                ZStack {
+                    ExtensionWebViewHost(webView: webView)
+                    // 載入狀態可見：黑屏無訊息不可再發生
+                    switch manager.panelStates[record.id] {
+                    case .loading:
+                        VStack(spacing: 12) {
+                            ProgressView()
+                            Text("正在為你開啟面板，請稍候…")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(20)
+                        .background(.regularMaterial,
+                                    in: RoundedRectangle(cornerRadius: 16))
+                    case .failed(let reason):
+                        VStack(spacing: 12) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.title2)
+                                .foregroundStyle(.orange)
+                            Text("面板載入未完成")
+                                .font(.headline)
+                            Text(reason)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            Button("重新載入") {
+                                manager.reloadPanel(extensionID: record.id)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            Text("若仍無法開啟，請到「擴充功能 → 診斷與活動記錄」複製診斷文字傳回，我會接著處理。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(24)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(uiColor: .systemBackground))
+                    case .finished, .none:
+                        EmptyView()
+                    }
+                }
             } else {
                 ContentUnavailableView(
                     "Panel 尚未就緒",

@@ -8,6 +8,89 @@ import Foundation
 enum ExtensionCompat {
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
+    /// navigator.serviceWorker stub：WebKit 的 extension page 與
+    /// webkit-extension 父頁面內的 iframe 沒有 navigator.serviceWorker，
+    /// 擴充功能或其內嵌網頁呼叫 register 會直接拋 TypeError 中斷啟動
+    /// （2.0.9 實機診斷證據）。此 stub 只讓呼叫形狀走得下去，
+    /// 不假裝真的有 service worker 在跑；呼叫會回報宿主診斷。
+    /// 同一份 JS 也由宿主以 user script 注入 panel 的所有 frame，
+    /// 涵蓋 panel 內嵌的遠端 iframe。
+    static let serviceWorkerStubJS = #"""
+    (function () {
+      try {
+        if (navigator.serviceWorker) return;
+      } catch (e) { return; }
+      var listeners = {};
+      function fakeWorker() {
+        return {
+          state: 'activated', scriptURL: '',
+          postMessage: function () {},
+          addEventListener: function () {},
+          removeEventListener: function () {}
+        };
+      }
+      function fakeRegistration(scope) {
+        return {
+          scope: scope || location.href,
+          active: fakeWorker(), installing: null, waiting: null,
+          update: function () { return Promise.resolve(); },
+          unregister: function () { return Promise.resolve(true); },
+          addEventListener: function () {},
+          removeEventListener: function () {},
+          pushManager: {
+            subscribe: function () {
+              return Promise.reject(new Error(
+                'Push messaging is not supported in Argon'));
+            },
+            getSubscription: function () { return Promise.resolve(null); },
+            permissionState: function () { return Promise.resolve('denied'); }
+          },
+          navigationPreload: {
+            enable: function () { return Promise.resolve(); },
+            disable: function () { return Promise.resolve(); },
+            setHeaderValue: function () { return Promise.resolve(); },
+            getState: function () {
+              return Promise.resolve({ enabled: false, headerValue: '' });
+            }
+          }
+        };
+      }
+      var sw = {
+        register: function (script, options) {
+          try {
+            if (window.webkit && webkit.messageHandlers
+                && webkit.messageHandlers.argonPanelDiag) {
+              webkit.messageHandlers.argonPanelDiag.postMessage({
+                kind: 'sw-register',
+                script: String(script || '').slice(0, 160),
+                page: location.protocol + '//' + location.host
+                  + location.pathname
+              });
+            }
+          } catch (e) {}
+          var scope = options && options.scope
+            ? String(options.scope) : location.href;
+          return Promise.resolve(fakeRegistration(scope));
+        },
+        getRegistration: function () { return Promise.resolve(undefined); },
+        getRegistrations: function () { return Promise.resolve([]); },
+        ready: Promise.resolve(fakeRegistration()),
+        controller: null,
+        addEventListener: function (type, fn) {
+          (listeners[type] = listeners[type] || []).push(fn);
+        },
+        removeEventListener: function () {},
+        startMessages: function () {}
+      };
+      try {
+        Object.defineProperty(navigator, 'serviceWorker',
+          { value: sw, configurable: true });
+      } catch (e) {
+        try { navigator.serviceWorker = sw; } catch (_) {}
+      }
+    })();
+    """#
+
     /// externally_connectable 網頁交接：WebKit 只把網頁→擴充功能訊息
     /// 裝在 browser.runtime，為 Chrome 寫的登入頁呼叫 chrome.runtime
     /// 會放棄。以 MAIN world content script（僅 externally_connectable
@@ -102,6 +185,9 @@ enum ExtensionCompat {
         try {
           port = chrome.runtime.connectNative(BRIDGE_ID);
         } catch (e) { port = null; return; }
+        if (!port || !port.onMessage || !port.onDisconnect) {
+          port = null; return;
+        }
         port.onMessage.addListener(function (msg) {
           if (!msg || !msg.event) return;
           var list = eventListeners[msg.event] || [];
@@ -159,6 +245,73 @@ enum ExtensionCompat {
       var inExtensionContext =
         /^(chrome|webkit)-extension:$/.test(location.protocol)
         || typeof importScripts === 'function';
+
+      // navigator.serviceWorker stub（extension page 限定）：
+      // WebKit extension page 沒有 navigator.serviceWorker，
+      // 呼叫 register 會拋 TypeError 中斷啟動（2.0.9 實機證據）。
+      // 只補形狀，不假裝真的 SW 在跑；panel 內嵌 iframe 由宿主
+      // user script 注入同一份 stub（ExtensionCompat.serviceWorkerStubJS）。
+      if (inExtensionContext && typeof navigator !== 'undefined'
+          && !navigator.serviceWorker) {
+        (function () {
+          var listeners = {};
+          function fakeWorker() {
+            return { state: 'activated', scriptURL: '',
+                     postMessage: function () {},
+                     addEventListener: function () {},
+                     removeEventListener: function () {} };
+          }
+          function fakeRegistration(scope) {
+            return {
+              scope: scope || location.href,
+              active: fakeWorker(), installing: null, waiting: null,
+              update: function () { return Promise.resolve(); },
+              unregister: function () { return Promise.resolve(true); },
+              addEventListener: function () {},
+              removeEventListener: function () {},
+              pushManager: {
+                subscribe: function () {
+                  return Promise.reject(new Error(
+                    'Push messaging is not supported in Argon'));
+                },
+                getSubscription: function () {
+                  return Promise.resolve(null);
+                },
+                permissionState: function () {
+                  return Promise.resolve('denied');
+                }
+              }
+            };
+          }
+          var sw = {
+            register: function (script, options) {
+              bridge('diag.swStub', {
+                script: String(script || '').slice(0, 160)
+              }).catch(function () {});
+              return Promise.resolve(fakeRegistration(
+                options && options.scope
+                  ? String(options.scope) : location.href));
+            },
+            getRegistration: function () {
+              return Promise.resolve(undefined);
+            },
+            getRegistrations: function () { return Promise.resolve([]); },
+            ready: Promise.resolve(fakeRegistration()),
+            controller: null,
+            addEventListener: function (type, fn) {
+              (listeners[type] = listeners[type] || []).push(fn);
+            },
+            removeEventListener: function () {},
+            startMessages: function () {}
+          };
+          try {
+            Object.defineProperty(navigator, 'serviceWorker',
+              { value: sw, configurable: true });
+          } catch (e) {
+            try { navigator.serviceWorker = sw; } catch (_) {}
+          }
+        })();
+      }
 
       // runtime.getManifest returns the author's original manifest,
       // not Argon's patched runtime copy.
@@ -494,7 +647,9 @@ enum ExtensionCompat {
         try {
           Object.defineProperty(chrome.storage, 'session',
             { value: sessionArea, writable: true, configurable: true });
-        } catch (e) { chrome.storage.session = sessionArea; }
+        } catch (e) {
+          try { chrome.storage.session = sessionArea; } catch (_) {}
+        }
       }
 
       // ---- permissions: compat permissions count as granted ----
@@ -504,14 +659,28 @@ enum ExtensionCompat {
         if (chrome.permissions.contains) {
           var origContains = chrome.permissions.contains.bind(chrome.permissions);
           chrome.permissions.contains = function (permissions, callback) {
+            // 相容層權限在 patch 時已從 manifest 移除、WebKit 不會
+            // 授權；查詢時先剝掉（視為已授予），其餘才問原生。
+            // 混合查詢（debugger+tabs）或帶 origins 也要正確，
+            // 不能整包丟原生回 false。
             var requested = (permissions && permissions.permissions) || [];
-            var compatOnly = requested.length > 0 && requested.every(
-              function (p) { return COMPAT_PERMISSIONS.indexOf(p) >= 0; });
-            if (compatOnly && !(permissions && permissions.origins &&
-                                 permissions.origins.length)) {
+            var rest = requested.filter(function (p) {
+              return COMPAT_PERMISSIONS.indexOf(p) < 0;
+            });
+            var origins = (permissions && permissions.origins) || [];
+            if (rest.length === 0 && origins.length === 0) {
               return dual(Promise.resolve(true), callback);
             }
-            return dual(Promise.resolve(origContains(permissions)), callback);
+            var next = {};
+            if (rest.length) next.permissions = rest;
+            if (origins.length) next.origins = origins;
+            var p;
+            try {
+              p = Promise.resolve(origContains(next));
+            } catch (e) {
+              p = Promise.reject(e);
+            }
+            return dual(p, callback);
           };
         }
         if (chrome.permissions.getAll) {
@@ -520,8 +689,18 @@ enum ExtensionCompat {
             var p = Promise.resolve(origGetAll()).then(function (all) {
               all = all || { permissions: [], origins: [] };
               all.permissions = all.permissions || [];
+              // 只補 manifest 真的要求過的相容層權限，不亂塞
+              var wanted = [];
+              try {
+                var m = __argonOriginalManifest || {};
+                wanted = (m.permissions || [])
+                  .concat(m.optional_permissions || []);
+              } catch (e) {}
               COMPAT_PERMISSIONS.forEach(function (p) {
-                if (all.permissions.indexOf(p) < 0) all.permissions.push(p);
+                if (wanted.indexOf(p) >= 0
+                    && all.permissions.indexOf(p) < 0) {
+                  all.permissions.push(p);
+                }
               });
               return all;
             });

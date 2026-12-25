@@ -16,6 +16,13 @@ extension ExtensionManager {
         case "ping":
             return ["ok": true, "host": "Argon"]
 
+        case "diag.swStub":
+            // navigator.serviceWorker stub 被呼叫（extension page）：
+            // 只記 script 路徑摘要，不含頁面內容
+            let script = (message["script"] as? String) ?? ""
+            log("serviceWorker.register stub 被呼叫（\(extensionID)）：\(script.prefix(120))")
+            return ["ok": true]
+
         // MARK: sidePanel
         case "sidePanel.open":
             openPanel(extensionID: extensionID)

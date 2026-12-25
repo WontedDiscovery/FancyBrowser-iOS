@@ -23,6 +23,14 @@ final class ExtensionManager: NSObject, ObservableObject {
     @Published var pendingPrompt: ExtensionPermissionPrompt?
     /// debugger 目前 attach 中的分頁（extension ID -> tab UUIDs）
     @Published var debuggerAttached: [String: Set<UUID>] = [:]
+    /// panel 載入狀態（extension ID -> 狀態文字），抽屜顯示載入/失敗
+    @Published var panelStates: [String: PanelLoadState] = [:]
+
+    enum PanelLoadState: Equatable {
+        case loading
+        case finished
+        case failed(String)
+    }
 
     var contexts: [String: WKWebExtensionContext] = [:]
     var panelWebViews: [String: WKWebView] = [:]
@@ -375,15 +383,91 @@ final class ExtensionManager: NSObject, ObservableObject {
         if let existing = panelWebViews[record.id] { return existing }
         guard let context = contexts[record.id],
               let path = record.panelPath,
-              let configuration = context.webViewConfiguration else { return nil }
+              let configuration = context.webViewConfiguration else {
+            log("panel 無法建立（context 或 panelPath 缺失）：\(record.name)")
+            return nil
+        }
+        // 診斷注入（所有 frame，含 panel 內嵌的遠端 iframe）：
+        // 1) navigator.serviceWorker stub——webkit-extension 父頁面
+        //    內的 iframe 沒有 serviceWorker，網頁呼叫 register 會
+        //    拋 TypeError 中斷啟動（2.0.9 實機黑屏證據）。
+        // 2) error/console.error 摘要回報宿主診斷（只記訊息與
+        //    來源 host+path，不含頁面內容/憑證）。
+        let ucc = configuration.userContentController
+        ucc.add(self, name: "argonPanelDiag")
+        ucc.addUserScript(WKUserScript(
+            source: ExtensionCompat.serviceWorkerStubJS,
+            injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        ucc.addUserScript(WKUserScript(
+            source: Self.panelDiagJS,
+            injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
+        webView.navigationDelegate = self
+        panelStates[record.id] = .loading
         if let url = URL(string: path, relativeTo: context.baseURL) {
+            log("panel 載入開始：\(url.absoluteString)")
             webView.load(URLRequest(url: url))
+        } else {
+            panelStates[record.id] = .failed("panel 路徑無法解析：\(path)")
+            log("panel 路徑無法解析：\(path)（base \(context.baseURL.absoluteString)）")
         }
         panelWebViews[record.id] = webView
         return webView
     }
+
+    /// panel 重新載入（抽屜失敗狀態與手動重試用）
+    func reloadPanel(extensionID: String) {
+        guard let record = record(for: extensionID),
+              let context = contexts[extensionID],
+              let path = record.panelPath,
+              let webView = panelWebViews[extensionID],
+              let url = URL(string: path, relativeTo: context.baseURL)
+        else { return }
+        panelStates[extensionID] = .loading
+        log("panel 重新載入：\(url.absoluteString)")
+        webView.load(URLRequest(url: url))
+    }
+
+    /// panel 頁面與其 iframe 的錯誤摘要擷取（診斷用）
+    static let panelDiagJS = """
+    (function () {
+      if (window.__argonPanelDiag) return;
+      window.__argonPanelDiag = true;
+      function report(kind, message) {
+        try {
+          window.webkit.messageHandlers.argonPanelDiag.postMessage({
+            kind: kind,
+            message: String(message || '').slice(0, 300),
+            page: location.protocol + '//' + location.host
+              + location.pathname
+          });
+        } catch (e) {}
+      }
+      window.addEventListener('error', function (e) {
+        report('js-error', e.message
+          + (e.filename ? ' @ ' + e.filename + ':' + e.lineno : ''));
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e.reason;
+        report('js-rejection',
+          (r && r.message) ? r.message : String(r));
+      });
+      var origError = console.error;
+      console.error = function () {
+        try {
+          report('console-error', Array.prototype.map.call(
+            arguments, function (a) {
+              try {
+                return typeof a === 'object' ? JSON.stringify(a)
+                  : String(a);
+              } catch (_) { return String(a); }
+            }).join(' '));
+        } catch (e) {}
+        return origError.apply(console, arguments);
+      };
+    })();
+    """
 
     func performAction(extensionID: String) {
         guard let context = contexts[extensionID],
@@ -456,6 +540,96 @@ final class ExtensionPermissionPrompt: Identifiable {
         self.title = title
         self.detail = detail
         self.completion = completion
+    }
+}
+
+// MARK: - Panel navigation / 診斷訊息
+
+extension ExtensionManager: WKNavigationDelegate, WKScriptMessageHandler {
+    private func panelID(for webView: WKWebView) -> String? {
+        panelWebViews.first(where: { $0.value === webView })?.key
+    }
+
+    func webView(_ webView: WKWebView,
+                 didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard let id = panelID(for: webView) else { return }
+        panelStates[id] = .loading
+        log("panel 導航開始：\(webView.url?.absoluteString ?? "?")")
+    }
+
+    func webView(_ webView: WKWebView,
+                 didFinish navigation: WKNavigation!) {
+        guard let id = panelID(for: webView) else { return }
+        panelStates[id] = .finished
+        log("panel 載入完成：\(webView.url?.absoluteString ?? "?")")
+        // 探針：證明 polyfill 有跑、serviceWorker stub 在、iframe 目標
+        let probe = """
+        (function () {
+          var frames = [];
+          try {
+            var list = document.querySelectorAll('iframe');
+            for (var i = 0; i < list.length && i < 4; i++) {
+              try {
+                var u = new URL(list[i].src);
+                frames.push(u.protocol + '//' + u.host + u.pathname);
+              } catch (e) { frames.push('(src 無法解析)'); }
+            }
+          } catch (e) {}
+          var root = document.getElementById('root');
+          return JSON.stringify({
+            readyState: document.readyState,
+            compat: !!(window.chrome && chrome.__argonCompat),
+            serviceWorker: typeof navigator.serviceWorker,
+            rootChildren: root ? root.childElementCount : -1,
+            bodyChildren: document.body
+              ? document.body.childElementCount : -1,
+            iframes: frames
+          });
+        })()
+        """
+        webView.evaluateJavaScript(probe) { [weak self] result, error in
+            if let text = result as? String {
+                self?.log("panel 探針：\(text)")
+            } else if let error {
+                self?.log("panel 探針失敗：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView,
+                 didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        guard let id = panelID(for: webView) else { return }
+        panelStates[id] = .failed(error.localizedDescription)
+        log("panel 載入失敗（provisional）：\(error.localizedDescription)"
+            + " url=\(webView.url?.absoluteString ?? "?")")
+    }
+
+    func webView(_ webView: WKWebView,
+                 didFail navigation: WKNavigation!,
+                 withError error: Error) {
+        guard let id = panelID(for: webView) else { return }
+        panelStates[id] = .failed(error.localizedDescription)
+        log("panel 載入失敗：\(error.localizedDescription)"
+            + " url=\(webView.url?.absoluteString ?? "?")")
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage) {
+        guard message.name == "argonPanelDiag",
+              let dict = message.body as? [String: Any] else { return }
+        let kind = dict["kind"] as? String ?? "?"
+        let page = dict["page"] as? String ?? ""
+        switch kind {
+        case "sw-register":
+            let script = dict["script"] as? String ?? ""
+            log("serviceWorker.register stub 被呼叫（panel frame）："
+                + "\(script.prefix(120)) page=\(page)")
+        default:
+            let text = dict["message"] as? String ?? ""
+            log("panel \(kind)：\(text.prefix(300)) page=\(page)")
+        }
     }
 }
 

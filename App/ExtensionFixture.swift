@@ -20,7 +20,9 @@ enum ExtensionFixture {
             "background": ["service_worker": "background.js"],
             "action": ["default_popup": "popup.html",
                        "default_title": name],
-            "side_panel": ["default_path": "panel.html"],
+            // 巢狀路徑比照真實擴充功能（如 Muse 的 panel/index.html），
+            // 驗證相對資產解析
+            "side_panel": ["default_path": "panel/index.html"],
             "options_page": "options.html",
             "content_scripts": [[
                 "matches": ["<all_urls>"],
@@ -33,8 +35,8 @@ enum ExtensionFixture {
         return [
             "manifest.json": manifestData,
             "background.js": Data(backgroundJS.utf8),
-            "panel.html": Data(panelHTML.utf8),
-            "panel.js": Data(panelJS.utf8),
+            "panel/index.html": Data(panelHTML.utf8),
+            "panel/panel.js": Data(panelJS.utf8),
             "popup.html": Data(popupHTML.utf8),
             "popup.js": Data(popupJS.utf8),
             "options.html": Data(optionsHTML.utf8),
@@ -54,7 +56,7 @@ enum ExtensionFixture {
             return
         }
         do {
-            let zip = makeZip(files: files, deflateEntry: "panel.html")
+            let zip = makeZip(files: files, deflateEntry: "panel/index.html")
             let prepared = try ExtensionPackage.prepare(
                 data: zip, sourceDescription: "內建測試 fixture（探針）")
             _ = try manager.install(prepared)
@@ -175,6 +177,12 @@ enum ExtensionFixture {
         contexts: ['page']
       });
     }
+    chrome.runtime.onConnect.addListener(function (port) {
+      if (port.name !== 'argon-fixture') return;
+      port.onMessage.addListener(function (msg) {
+        port.postMessage({ echo: msg && msg.ping });
+      });
+    });
     """
 
     private static let contentJS = """
@@ -389,6 +397,40 @@ enum ExtensionFixture {
           { permissions: ['debugger'] });
         assert(granted === true, 'granted=' + granted);
         return 'true';
+      });
+      await check('permissions.contains mixed debugger+tabs', async function () {
+        var granted = await chrome.permissions.contains(
+          { permissions: ['debugger', 'tabs', 'sidePanel'] });
+        assert(granted === true, 'granted=' + granted);
+        return 'true';
+      });
+      await check('navigator.serviceWorker.register stub', async function () {
+        assert(navigator.serviceWorker, 'no navigator.serviceWorker');
+        var reg = await navigator.serviceWorker.register('/sw.js');
+        assert(reg && typeof reg.unregister === 'function',
+               'bad registration');
+        var ready = await navigator.serviceWorker.ready;
+        assert(ready, 'no ready registration');
+        return 'scope=' + reg.scope;
+      });
+      await check('runtime.connect background port', async function () {
+        var reply = await new Promise(function (resolve, reject) {
+          var port = chrome.runtime.connect({ name: 'argon-fixture' });
+          var timer = setTimeout(function () {
+            reject(new Error('port reply timeout'));
+          }, 5000);
+          port.onMessage.addListener(function (msg) {
+            clearTimeout(timer);
+            resolve(msg);
+          });
+          port.onDisconnect.addListener(function () {
+            clearTimeout(timer);
+            reject(new Error('port disconnected'));
+          });
+          port.postMessage({ ping: 'hello' });
+        });
+        assert(reply && reply.echo === 'hello', JSON.stringify(reply));
+        return 'echo=hello';
       });
       document.getElementById('summary').textContent =
         'DONE ' + passed + '/' + total + ' PASS';
