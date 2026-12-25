@@ -318,10 +318,19 @@ enum ExtensionPackage {
         var manifest = original
         let compatFile = "__argon_compat.js"
 
-        // 1. 相容層 polyfill 本體
-        let polyfill = ExtensionCompat.polyfillJS
+        // 1. 相容層 polyfill 本體（附作者原始 manifest 供 getManifest facade）
+        var polyfill = ExtensionCompat.polyfillJS
+        if let manifestJSON = try? JSONSerialization.data(
+                withJSONObject: original),
+           let manifestString = String(data: manifestJSON, encoding: .utf8) {
+            polyfill = "var __argonOriginalManifest = \(manifestString);\n"
+                + polyfill
+        }
         try Data(polyfill.utf8).write(
             to: patchedRoot.appendingPathComponent(compatFile), options: .atomic)
+        try Data(ExtensionCompat.externallyConnectableJS.utf8).write(
+            to: patchedRoot.appendingPathComponent("__argon_externally.js"),
+            options: .atomic)
 
         // 2. 權限：移除 WebKit 不支援者（相容層接手或誠實缺席），
         //    確保 nativeMessaging 存在（相容層與宿主溝通的橋）。
@@ -383,15 +392,29 @@ enum ExtensionPackage {
             }
         }
 
-        // 4. content scripts 前置 polyfill（isolated world 內定義缺失 namespace）
-        if var contentScripts = manifest["content_scripts"] as? [[String: Any]] {
-            for i in contentScripts.indices {
-                var js = stringArray(contentScripts[i]["js"])
-                if !js.isEmpty && !js.contains(compatFile) {
-                    js.insert(compatFile, at: 0)
-                    contentScripts[i]["js"] = js
-                }
+        // 4. content scripts 前置 polyfill（僅 isolated world；
+        //    MAIN world 不動，避免污染頁面全域）
+        var contentScripts = manifest["content_scripts"] as? [[String: Any]] ?? []
+        for i in contentScripts.indices {
+            if (contentScripts[i]["world"] as? String) == "MAIN" { continue }
+            var js = stringArray(contentScripts[i]["js"])
+            if !js.isEmpty && !js.contains(compatFile) {
+                js.insert(compatFile, at: 0)
+                contentScripts[i]["js"] = js
             }
+        }
+        // externally_connectable：MAIN world alias，讓登入頁的
+        // chrome.runtime.sendMessage 交接能到達擴充功能
+        if let externally = original["externally_connectable"] as? [String: Any],
+           let matches = externally["matches"] as? [String], !matches.isEmpty {
+            contentScripts.append([
+                "matches": matches,
+                "js": ["__argon_externally.js"],
+                "run_at": "document_start",
+                "world": "MAIN"
+            ])
+        }
+        if !contentScripts.isEmpty {
             manifest["content_scripts"] = contentScripts
         }
 

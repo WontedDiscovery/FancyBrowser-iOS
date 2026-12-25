@@ -731,6 +731,32 @@ struct BottomChrome: View {
                 }
             }, at: items.count - 2)
         }
+        // 擴充功能 contextMenus（相容層 registry）：選單呈現、點按送 onClicked
+        for record in ExtensionManager.shared.records where record.enabled {
+            for menuItem in ExtensionManager.shared.contextMenuItems[record.id] ?? [] {
+                guard let title = menuItem["title"] as? String,
+                      let menuID = menuItem["id"] as? String else { continue }
+                items.append(MenuItem(
+                    id: "extmenu-\(record.id)-\(menuID)",
+                    title: title,
+                    icon: "puzzlepiece.extension",
+                    tint: .indigo) {
+                    closeMenu()
+                    ExtensionManager.shared.pushEvent(
+                        extensionID: record.id,
+                        event: "contextMenus.onClicked",
+                        args: [[
+                            "menuItemId": menuID,
+                            "pageUrl": tab.currentURL?.absoluteString ?? "",
+                            "editable": false
+                        ], [
+                            "id": ExtensionManager.shared.tabIndex(of: tab),
+                            "url": tab.currentURL?.absoluteString ?? "",
+                            "title": tab.displayTitle
+                        ]])
+                })
+            }
+        }
         return items
     }
 

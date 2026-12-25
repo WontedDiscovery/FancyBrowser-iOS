@@ -8,6 +8,34 @@ import Foundation
 enum ExtensionCompat {
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
+    /// externally_connectable 網頁交接：WebKit 只把網頁→擴充功能訊息
+    /// 裝在 browser.runtime，為 Chrome 寫的登入頁呼叫 chrome.runtime
+    /// 會放棄。以 MAIN world content script（僅 externally_connectable
+    /// matches 範圍）補 alias。
+    static let externallyConnectableJS = """
+    (function () {
+      try {
+        if (typeof browser !== 'undefined' && browser.runtime
+            && browser.runtime.sendMessage) {
+          window.chrome = window.chrome || {};
+          window.chrome.runtime = window.chrome.runtime || {};
+          if (!window.chrome.runtime.sendMessage) {
+            window.chrome.runtime.sendMessage = function () {
+              return browser.runtime.sendMessage.apply(
+                browser.runtime, arguments);
+            };
+          }
+          if (!window.chrome.runtime.connect) {
+            window.chrome.runtime.connect = function () {
+              return browser.runtime.connect.apply(
+                browser.runtime, arguments);
+            };
+          }
+        }
+      } catch (e) {}
+    })();
+    """
+
     static let polyfillJS = #"""
     // Argon compatibility layer (injected into a local copy of the
     // extension package at import time; the original is untouched).
@@ -125,10 +153,28 @@ enum ExtensionCompat {
         }
       }
 
+      // Gap namespaces exist only in extension contexts (background,
+      // panel, popup, options), never in content scripts, matching
+      // Chrome's surface for feature detection.
+      var inExtensionContext =
+        /^(chrome|webkit)-extension:$/.test(location.protocol)
+        || typeof importScripts === 'function';
+
+      // runtime.getManifest returns the author's original manifest,
+      // not Argon's patched runtime copy.
+      if (typeof __argonOriginalManifest !== 'undefined'
+          && chrome.runtime.getManifest) {
+        try {
+          chrome.runtime.getManifest = function () {
+            return JSON.parse(JSON.stringify(__argonOriginalManifest));
+          };
+        } catch (e) {}
+      }
+
       // ---- sidePanel: hosted in Argon's bottom drawer ----
       var panelOptions = { enabled: true };
       var panelBehavior = { openPanelOnActionClick: false };
-      defineNamespace('sidePanel', {
+      if (inExtensionContext) defineNamespace('sidePanel', {
         open: function (options, callback) {
           return dual(bridge('sidePanel.open', { options: options || {} })
             .then(function () { return undefined; }), callback);
@@ -156,7 +202,7 @@ enum ExtensionCompat {
       });
 
       // ---- tabGroups: mapped to Argon tab groups ----
-      defineNamespace('tabGroups', {
+      if (inExtensionContext) defineNamespace('tabGroups', {
         TAB_GROUP_ID_NONE: -1,
         query: function (queryInfo, callback) {
           return dual(bridge('tabGroups.query', { query: queryInfo || {} })
@@ -267,7 +313,7 @@ enum ExtensionCompat {
         }
         return Promise.resolve(target);
       }
-      defineNamespace('debugger', {
+      if (inExtensionContext) defineNamespace('debugger', {
         attach: function (target, requiredVersion, callback) {
           if (typeof requiredVersion === 'function') {
             callback = requiredVersion; requiredVersion = '1.3';
@@ -318,7 +364,7 @@ enum ExtensionCompat {
       });
 
       // ---- contextMenus fallback (only if WebKit lacks it) ----
-      defineNamespace('contextMenus', {
+      if (inExtensionContext) defineNamespace('contextMenus', {
         create: function (createProperties, callback) {
           var id = createProperties && createProperties.id != null
             ? String(createProperties.id)
@@ -346,7 +392,7 @@ enum ExtensionCompat {
       });
 
       // ---- management (minimal, own extension only) ----
-      defineNamespace('management', {
+      if (inExtensionContext) defineNamespace('management', {
         getSelf: function (callback) {
           return dual(bridge('management.getSelf', {})
             .then(function (r) { return r.info; }), callback);
@@ -366,7 +412,7 @@ enum ExtensionCompat {
       });
 
       // ---- notifications: surfaced as Argon toasts ----
-      defineNamespace('notifications', {
+      if (inExtensionContext) defineNamespace('notifications', {
         create: function (notificationId, options, callback) {
           if (typeof notificationId === 'object') {
             callback = options; options = notificationId;
@@ -387,7 +433,7 @@ enum ExtensionCompat {
       });
 
       // ---- offscreen / identity: honest errors, never fake success ----
-      defineNamespace('offscreen', {
+      if (inExtensionContext) defineNamespace('offscreen', {
         hasDocument: function (callback) {
           return dual(Promise.resolve(false), callback);
         },
@@ -401,7 +447,7 @@ enum ExtensionCompat {
         Reason: { DOM_PARSER: 'DOM_PARSER', BLOBS: 'BLOBS',
                   IFRAME_SCRIPTING: 'IFRAME_SCRIPTING' }
       });
-      defineNamespace('identity', {
+      if (inExtensionContext) defineNamespace('identity', {
         launchWebAuthFlow: function (details, callback) {
           return dual(Promise.reject(new Error(
             'identity.launchWebAuthFlow is not supported in Argon')), callback);
@@ -417,7 +463,7 @@ enum ExtensionCompat {
       });
 
       // ---- storage.session via host memory (shared across contexts) ----
-      if (chrome.storage && !chrome.storage.session) {
+      if (inExtensionContext && chrome.storage && !chrome.storage.session) {
         var sessionArea = {
           get: function (keys, callback) {
             if (typeof keys === 'function') { callback = keys; keys = null; }

@@ -352,9 +352,9 @@ final class ExtensionManager: NSObject, ObservableObject {
     func panelWebView(for record: InstalledExtension) -> WKWebView? {
         if let existing = panelWebViews[record.id] { return existing }
         guard let context = contexts[record.id],
-              let path = record.panelPath else { return nil }
-        let webView = WKWebView(frame: .zero,
-                                configuration: context.webViewConfiguration)
+              let path = record.panelPath,
+              let configuration = context.webViewConfiguration else { return nil }
+        let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
         if let url = URL(string: path, relativeTo: context.baseURL) {
             webView.load(URLRequest(url: url))
@@ -373,9 +373,9 @@ final class ExtensionManager: NSObject, ObservableObject {
     func openOptions(extensionID: String) {
         guard let record = record(for: extensionID),
               let context = contexts[extensionID] else { return }
-        if optionsWebViews[extensionID] == nil {
-            let webView = WKWebView(frame: .zero,
-                                    configuration: context.webViewConfiguration)
+        if optionsWebViews[extensionID] == nil,
+           let configuration = context.webViewConfiguration {
+            let webView = WKWebView(frame: .zero, configuration: configuration)
             if let url = context.optionsPageURL
                 ?? record.optionsPath.flatMap({ URL(string: $0, relativeTo: context.baseURL) }) {
                 webView.load(URLRequest(url: url))
@@ -750,10 +750,8 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
         let tab = store.newTab(isPrivate: false, url: configuration.url,
                                zoom: false, select: configuration.shouldBeActive)
         tab.pinned = configuration.shouldBePinned
-        if let id = extensionContext.uniqueIdentifier {
-            createdTabIDs[id, default: []].insert(tab.id)
-            log("擴充功能建立分頁：\(configuration.url?.absoluteString ?? "起始頁")")
-        }
+        createdTabIDs[extensionContext.uniqueIdentifier, default: []].insert(tab.id)
+        log("擴充功能建立分頁：\(configuration.url?.absoluteString ?? "起始頁")")
         completionHandler(adapter(for: tab), nil)
     }
 
@@ -777,9 +775,8 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
                 let tab = store.newTab(isPrivate: false, url: url,
                                        zoom: false,
                                        select: configuration.shouldBeFocused)
-                if let id = extensionContext.uniqueIdentifier {
-                    createdTabIDs[id, default: []].insert(tab.id)
-                }
+                createdTabIDs[extensionContext.uniqueIdentifier, default: []]
+                    .insert(tab.id)
             }
         }
         completionHandler(windowAdapter, nil)
@@ -790,14 +787,8 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
         openOptionsPageFor extensionContext: WKWebExtensionContext,
         completionHandler: @escaping ((any Error)?) -> Void
     ) {
-        if let id = extensionContext.uniqueIdentifier {
-            openOptions(extensionID: id)
-            completionHandler(nil)
-        } else {
-            completionHandler(NSError(
-                domain: "ArgonExtension", code: 8,
-                userInfo: [NSLocalizedDescriptionKey: "Unknown extension"]))
-        }
+        openOptions(extensionID: extensionContext.uniqueIdentifier)
+        completionHandler(nil)
     }
 
     func webExtensionController(
@@ -806,15 +797,9 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
         for context: WKWebExtensionContext,
         completionHandler: @escaping ((any Error)?) -> Void
     ) {
-        if let id = context.uniqueIdentifier {
-            popupActions[id] = action
-            popupExtensionID = id
-            completionHandler(nil)
-        } else {
-            completionHandler(NSError(
-                domain: "ArgonExtension", code: 9,
-                userInfo: [NSLocalizedDescriptionKey: "Unknown extension"]))
-        }
+        popupActions[context.uniqueIdentifier] = action
+        popupExtensionID = context.uniqueIdentifier
+        completionHandler(nil)
     }
 
     func webExtensionController(
@@ -892,8 +877,8 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
                     "Native messaging host '\(applicationIdentifier ?? "")' is not available in Argon"]))
             return
         }
-        guard let id = extensionContext.uniqueIdentifier,
-              let dict = message as? [String: Any] else {
+        let id = extensionContext.uniqueIdentifier
+        guard let dict = message as? [String: Any] else {
             replyHandler(nil, NSError(
                 domain: "ArgonExtension", code: 11,
                 userInfo: [NSLocalizedDescriptionKey: "Malformed bridge message"]))
@@ -917,8 +902,7 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
         for extensionContext: WKWebExtensionContext,
         completionHandler: @escaping ((any Error)?) -> Void
     ) {
-        guard port.applicationIdentifier == ExtensionCompat.bridgeAppID,
-              let id = extensionContext.uniqueIdentifier else {
+        guard port.applicationIdentifier == ExtensionCompat.bridgeAppID else {
             log("nativeMessaging port 連向未支援的 host：\(port.applicationIdentifier ?? "(nil)")")
             completionHandler(NSError(
                 domain: "ArgonExtension", code: 12,
@@ -926,6 +910,7 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
                     "Native messaging host is not available in Argon"]))
             return
         }
+        let id = extensionContext.uniqueIdentifier
         eventPorts[id, default: []].append(port)
         port.messageHandler = { [weak self] message, _ in
             guard let self, let dict = message as? [String: Any],
@@ -942,7 +927,7 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
     }
 
     func extensionName(for context: WKWebExtensionContext) -> String {
-        if let id = context.uniqueIdentifier, let record = record(for: id) {
+        if let record = record(for: context.uniqueIdentifier) {
             return record.name
         }
         return context.webExtension.displayName ?? "擴充功能"
