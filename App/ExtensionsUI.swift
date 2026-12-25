@@ -625,6 +625,14 @@ struct ExtensionPanelDrawer: View {
                         EmptyView()
                     }
                 }
+            } else if manager.panelStates[record.id] == .loading {
+                VStack(spacing: 12) {
+                    ProgressView()
+                    Text("正在為你開啟面板，請稍候…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView(
                     "Panel 尚未就緒",

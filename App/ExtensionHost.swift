@@ -364,11 +364,34 @@ final class ExtensionManager: NSObject, ObservableObject {
             performAction(extensionID: extensionID)
             return
         }
-        _ = panelWebView(for: record)
         panelExtensionID = extensionID
+        panelStates[extensionID] = .loading
         pushEvent(extensionID: extensionID, event: "sidePanel.onOpened",
                   args: [["windowId": 1, "path": record.panelPath ?? ""]])
         log("開啟「\(record.name)」panel")
+        // 先喚醒 background 再載入 panel：panel 一開就可能
+        // runtime.connect 連 background，worker 未就緒時 port
+        // 會因無 onConnect listener 直接斷開（fixture 自檢證實）。
+        Task { @MainActor in
+            if let context = contexts[extensionID],
+               context.webExtension.hasBackgroundContent {
+                do {
+                    try await context.loadBackgroundContent()
+                    log("「\(record.name)」background 已就緒（panel）")
+                } catch {
+                    log("「\(record.name)」background 喚醒未完成："
+                        + error.localizedDescription)
+                }
+            }
+            guard panelExtensionID == extensionID,
+                  let current = self.record(for: extensionID) else { return }
+            _ = panelWebView(for: current)
+            // 抽屜可能已先渲染「尚未就緒」，強制刷新狀態
+            if panelStates[extensionID] == .loading {
+                panelStates[extensionID] = .loading
+            }
+            objectWillChange.send()
+        }
     }
 
     func closePanel() {
