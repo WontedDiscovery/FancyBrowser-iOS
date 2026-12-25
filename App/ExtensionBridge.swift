@@ -655,8 +655,9 @@ extension ExtensionManager {
     private func evaluate(webView: WKWebView, expression: String,
                           returnByValue: Bool) async throws -> [String: Any] {
         // 包一層取得型別與可序列化值；awaitPromise 由 async IIFE 處理
+        // callAsyncJavaScript 吃的是 function body，必須 return
         let wrapped = """
-        (async function(){
+        return await (async function(){
           try {
             var v = await (async function(){ return (\(expression)); })();
             var t = v === null ? 'null' : typeof v;
@@ -679,7 +680,7 @@ extension ExtensionManager {
                       exception: {type: 'object', subtype: 'error',
                         description: String(e && e.stack || e)}}};
           }
-        })()
+        })();
         """
         do {
             let value = try await webView.callAsyncJavaScript(
