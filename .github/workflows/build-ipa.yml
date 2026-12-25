@@ -258,8 +258,12 @@ jobs:
               echo "app process is running"
             else
               echo "::warning::app process not found after launch (may have crashed; recent log below)"
-              xcrun simctl spawn "$UDID" log show --last 2m \
-                --predicate 'process == "FancyBrowser"' 2>/dev/null | tail -n 60 || true
+              xcrun simctl spawn "$UDID" log show --last 3m --style compact \
+                --predicate 'process == "FancyBrowser"' > "crash-$out.log" 2>/dev/null || true
+              tail -n 40 "crash-$out.log" | while IFS= read -r line; do
+                line=${line//$'\r'/}
+                echo "::error title=Argon crash $out::${line//%/%25}"
+              done
               STATUS=1
             fi
             xcrun simctl io "$UDID" screenshot "$out" \
@@ -395,4 +399,5 @@ jobs:
           fi
           gh release upload "$RELEASE_TAG" "${SHOTS[@]}" --clobber
           if [ -f axe-log.txt ]; then gh release upload "$RELEASE_TAG" axe-log.txt --clobber || true; fi
+          for f in crash-*.log; do [ -f "$f" ] && gh release upload "$RELEASE_TAG" "$f" --clobber || true; done
           echo "uploaded: ${SHOTS[*]}"
