@@ -285,8 +285,8 @@ jobs:
           shoot screenshot-library.png 6 -library
           shoot screenshot-settings.png 6 -settings
           shoot screenshot-extensions.png 8 -extensions
-          shoot screenshot-exttest.png 16 -exttest
-          shoot screenshot-extpanel.png 10 -extpanel
+          shoot screenshot-exttest.png 34 -exttest
+          shoot screenshot-extpanel.png 16 -extpanel
           shoot screenshot-reader.png 9 -reader
           shoot screenshot-privacy.png 8 -privacy
           shoot screenshot-web.png 8 -web
