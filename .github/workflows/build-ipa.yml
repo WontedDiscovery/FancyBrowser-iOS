@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 40
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: v2.0.8
+      RELEASE_TAG: v2.0.9
       VERIFY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify }}
     steps:
       - name: Checkout
@@ -89,6 +89,7 @@ jobs:
           APP_DIR="build/Payload/FancyBrowser.app"
           mkdir -p "$APP_DIR"
           # -parse-as-library: required for @main in a multi-file swiftc build.
+          set +e
           xcrun -sdk iphoneos swiftc -O -swift-version 5 \
             -parse-as-library \
             -target arm64-apple-ios26.0 \
@@ -97,7 +98,18 @@ jobs:
             -framework SwiftUI \
             -framework UIKit \
             -framework WebKit \
-            -o "$APP_DIR/FancyBrowser"
+            -framework Compression \
+            -framework UniformTypeIdentifiers \
+            -framework CryptoKit \
+            -o "$APP_DIR/FancyBrowser" 2>&1 | tee /tmp/swiftc.log
+          SWIFT_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "$SWIFT_STATUS" -ne 0 ]; then
+            grep -E "error:" /tmp/swiftc.log | head -n 40 | while IFS= read -r line; do
+              echo "::error::${line//%/%25}"
+            done
+            exit "$SWIFT_STATUS"
+          fi
           chmod +x "$APP_DIR/FancyBrowser"
           cp App/Info.plist "$APP_DIR/Info.plist"
           xcrun ibtool --compile "$APP_DIR/LaunchScreen.storyboardc" App/LaunchScreen.storyboard
@@ -133,13 +145,13 @@ jobs:
         if: env.VERIFY == 'true'
         run: |
           set -euo pipefail
-          NOTES=$(printf '%s\n\n%s' 'Argon 2.0.8 — 狀態列模糊範圍收回：2.0.7 variable blur 實機生效，但模糊帶延伸太下、壓糊狀態列下方已露出的標題上半部。TopBlurView 高度由 safeTop+28 縮為 safeTop+10，mask 停點改以實際 safeTop 計算並在狀態列下緣前陡降（上段 alpha 0.95→0.90、下緣前 8pt 0.38、下緣約 0.1、尾巴 0），radius 維持 14，狀態列內仍明顯糊掉、出下緣立刻銳利；fallback material mask 同步。選單形變改確定性 frame 動畫：2.0.7 用 glassEffectID matchedGeometry，實機開啟時面板中段浮現、中途變巨大圓形玻璃泡泡。改面板自身從膠囊尺寸底邊錨定 spring 長寬成面板（regularMaterial、不參與玻璃合併），左右圓形淡出，全程圓角矩形，關閉縮回膠囊。總覽、叉叉、YouTube 底部欄、迷你膠囊維持。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
+          NOTES=$(printf '%s\n\n%s\n\n%s' 'Argon 2.0.9 — Chrome 擴充功能原型支援：以 WKWebExtension 載入 MV3/MV2 擴充功能，可從「檔案」匯入 .zip/.crx 或輸入 Chrome Web Store ID 安裝（驗證 ID 與權限後才啟用）。一般分頁執行擴充功能、私密分頁不執行；sidePanel 顯示為底部抽屜、popup/options 原生呈現、storage/scripting/tabs 等 WebKit API 由宿主接線，tabGroups 對映 Argon 分頁群組，debugger 提供授權群組內的 CDP 子集（Runtime/Page/DOM/Accessibility/Input），可見停止入口與活動記錄。擴充功能頁含診斷與可複製診斷文字。' '⚠️ 原型版：第三方擴充功能的登入/配對與完整 agent 相容性未實機驗證（例如 Muse from Meta 的後端是否接受 Argon 的 extension origin，需安裝後實測並回傳診斷）。Argon 不內建任何第三方擴充功能，請自行匯入或以 ID 安裝。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa --clobber
             gh release edit "$RELEASE_TAG" --notes "$NOTES"
           else
             gh release create "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa \
-              --title "Argon 2.0.8" --notes "$NOTES"
+              --title "Argon 2.0.9" --notes "$NOTES"
           fi
           gh release view "$RELEASE_TAG" --json url,assets \
             --jq '.url, (.assets[] | "\(.name) \(.size) bytes \(.url)")'
@@ -177,7 +189,7 @@ jobs:
             -target arm64-apple-ios26.0-simulator \
             -sdk "$SIM_SDK_PATH" \
             App/*.swift \
-            -framework SwiftUI -framework UIKit -framework WebKit \
+            -framework SwiftUI -framework UIKit -framework WebKit -framework Compression -framework UniformTypeIdentifiers -framework CryptoKit \
             -o "$SIM_APP/FancyBrowser" \
             || { echo "::warning::simulator swiftc failed (see log above)"; exit 1; }
           chmod +x "$SIM_APP/FancyBrowser"
@@ -268,6 +280,9 @@ jobs:
           shoot screenshot-private.png 6 -private
           shoot screenshot-library.png 6 -library
           shoot screenshot-settings.png 6 -settings
+          shoot screenshot-extensions.png 8 -extensions
+          shoot screenshot-exttest.png 16 -exttest
+          shoot screenshot-extpanel.png 10 -extpanel
           shoot screenshot-reader.png 9 -reader
           shoot screenshot-privacy.png 8 -privacy
           shoot screenshot-web.png 8 -web
