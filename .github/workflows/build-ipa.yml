@@ -98,14 +98,14 @@ jobs:
             -framework SwiftUI \
             -framework UIKit \
             -framework WebKit \
-            -framework Compression \
+            -lcompression \
             -framework UniformTypeIdentifiers \
             -framework CryptoKit \
             -o "$APP_DIR/FancyBrowser" 2>&1 | tee /tmp/swiftc.log
           SWIFT_STATUS=${PIPESTATUS[0]}
           set -e
           if [ "$SWIFT_STATUS" -ne 0 ]; then
-            grep -E "error:" /tmp/swiftc.log | head -n 40 | while IFS= read -r line; do
+            grep -E "error:|Undefined symbols|ld: " /tmp/swiftc.log | head -n 40 | while IFS= read -r line; do
               echo "::error::${line//%/%25}"
             done
             exit "$SWIFT_STATUS"
@@ -189,7 +189,7 @@ jobs:
             -target arm64-apple-ios26.0-simulator \
             -sdk "$SIM_SDK_PATH" \
             App/*.swift \
-            -framework SwiftUI -framework UIKit -framework WebKit -framework Compression -framework UniformTypeIdentifiers -framework CryptoKit \
+            -framework SwiftUI -framework UIKit -framework WebKit -lcompression -framework UniformTypeIdentifiers -framework CryptoKit \
             -o "$SIM_APP/FancyBrowser" \
             || { echo "::warning::simulator swiftc failed (see log above)"; exit 1; }
           chmod +x "$SIM_APP/FancyBrowser"
