@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 40
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: v2.0.9
+      RELEASE_TAG: v2.0.10
       VERIFY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify }}
     steps:
       - name: Checkout
@@ -145,13 +145,13 @@ jobs:
         if: env.VERIFY == 'true'
         run: |
           set -euo pipefail
-          NOTES=$(printf '%s\n\n%s\n\n%s' 'Argon 2.0.9 — Chrome 擴充功能原型支援：以 WKWebExtension 載入 MV3/MV2 擴充功能，可從「檔案」匯入 .zip/.crx 或輸入 Chrome Web Store ID 安裝（驗證 ID 與權限後才啟用）。一般分頁執行擴充功能、私密分頁不執行；sidePanel 顯示為底部抽屜、popup/options 原生呈現、storage/scripting/tabs 等 WebKit API 由宿主接線，tabGroups 對映 Argon 分頁群組，debugger 提供授權群組內的 CDP 子集（Runtime/Page/DOM/Accessibility/Input），可見停止入口與活動記錄。擴充功能頁含診斷與可複製診斷文字。' '⚠️ 原型版：第三方擴充功能的登入/配對與完整 agent 相容性未實機驗證（例如 Muse from Meta 的後端是否接受 Argon 的 extension origin，需安裝後實測並回傳診斷）。Argon 不內建任何第三方擴充功能，請自行匯入或以 ID 安裝。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
+          NOTES=$(printf '%s\n\n%s\n\n%s' 'Argon 2.0.10 — 修復擴充功能 panel 黑屏：補 navigator.serviceWorker 相容 stub（panel 與其內嵌 frame，2.0.9 實機診斷顯示 register 為 undefined 拋錯中斷啟動）、panel 載入/失敗可見狀態與重新載入、診斷記錄 panel 導航與 JS 錯誤摘要、permissions.contains 混合查詢修正、以 ID 安裝 prodversion 拉高（舊版拿到空回應）；網站自帶底部導航欄自動抬升偵測加強（載入完成重觸發、延長輪詢）。擴充功能宿主其餘功能同 2.0.9：WKWebExtension 載入 MV3/MV2、匯入 .zip/.crx 或 ID 安裝、sidePanel 底部抽屜、tabGroups 對映、debugger CDP 子集、私密分頁不執行。' '⚠️ 原型版：第三方擴充功能的登入/配對與完整 agent 相容性仍待實機驗證（例如 Muse from Meta panel 內嵌頁面是否接受 Argon 的 extension origin，需安裝後實測並回傳診斷）。Argon 不內建任何第三方擴充功能，請自行匯入或以 ID 安裝。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa --clobber
             gh release edit "$RELEASE_TAG" --notes "$NOTES"
           else
             gh release create "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa \
-              --title "Argon 2.0.9" --notes "$NOTES"
+              --title "Argon 2.0.10" --notes "$NOTES"
           fi
           gh release view "$RELEASE_TAG" --json url,assets \
             --jq '.url, (.assets[] | "\(.name) \(.size) bytes \(.url)")'
