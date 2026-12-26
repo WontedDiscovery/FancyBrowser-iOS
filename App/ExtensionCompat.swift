@@ -210,7 +210,10 @@ enum ExtensionCompat {
     // Argon compatibility layer (injected into a local copy of the
     // extension package at import time; the original is untouched).
     (function () {
-      'use strict';
+      // 不用 strict mode：WebKit 的 chrome.* 物件可能 sealed，
+      // strict 下補屬性賦值會拋 TypeError 中斷整個 polyfill
+      // （fixture 實證 panel webNavigation 補完仍 missing）。
+      // 非 strict 下賦值默默失效，後面的探針/取代邏輯接手。
       // WebKit background service worker 可能只有 browser、沒有
       // chrome alias（extension page 有）：先補 alias，否則 polyfill
       // 直接 return、擴充功能 background 用 chrome.* 立刻拋錯死亡
@@ -941,9 +944,10 @@ enum ExtensionCompat {
         return port;
       }
       if (inExtensionContext && chrome.runtime) {
+        var origRuntime = chrome.runtime;
         var origConnectNative = chrome.runtime.connectNative
           ? chrome.runtime.connectNative.bind(chrome.runtime) : null;
-        chrome.runtime.connectNative = function (host) {
+        var connectNativeWrapper = function (host) {
           if (host === BRIDGE_ID && origConnectNative) {
             return origConnectNative(host);
           }
@@ -953,7 +957,7 @@ enum ExtensionCompat {
         };
         var origSendNative = chrome.runtime.sendNativeMessage
           ? chrome.runtime.sendNativeMessage.bind(chrome.runtime) : null;
-        chrome.runtime.sendNativeMessage = function (host, message, callback) {
+        var sendNativeWrapper = function (host, message, callback) {
           if (host === BRIDGE_ID && origSendNative) {
             return origSendNative(host, message, callback);
           }
@@ -962,6 +966,32 @@ enum ExtensionCompat {
           return dual(Promise.reject(new Error(
             'Specified native messaging host not found.')), callback);
         };
+        try { chrome.runtime.connectNative = connectNativeWrapper; }
+        catch (e) {}
+        try { chrome.runtime.sendNativeMessage = sendNativeWrapper; }
+        catch (e) {}
+        // WebKit 的 runtime 物件可能 sealed 或每次存取回新物件，
+        // 直接賦值會默默失效（fixture 實證：port 形狀對但
+        // lastError 沒被設定）。驗證失敗就以 prototype shadow
+        // 取代 chrome.runtime，原生屬性經原型鏈保留。
+        if (chrome.runtime.connectNative !== connectNativeWrapper
+            || chrome.runtime.sendNativeMessage !== sendNativeWrapper) {
+          var shadow = Object.create(origRuntime);
+          // 原型上的原生屬性若 non-writable，直接賦值會默默失效，
+          // 必須 defineProperty 在 shadow 上遮蔽
+          Object.defineProperty(shadow, 'connectNative',
+            { value: connectNativeWrapper, writable: true,
+              configurable: true });
+          Object.defineProperty(shadow, 'sendNativeMessage',
+            { value: sendNativeWrapper, writable: true,
+              configurable: true });
+          try {
+            Object.defineProperty(chrome, 'runtime',
+              { value: shadow, writable: true, configurable: true });
+          } catch (e) {
+            try { chrome.runtime = shadow; } catch (_) {}
+          }
+        }
       }
 
       // ---- 防禦性補齊缺件（不拋錯打斷初始化）----
@@ -995,8 +1025,38 @@ enum ExtensionCompat {
         }
       }
       function ensureNamespace(name, impl) {
-        if (!chrome[name]) defineNamespace(name, impl);
-        return chrome[name];
+        if (!chrome[name]) {
+          defineNamespace(name, impl);
+          return chrome[name];
+        }
+        // 原生命名空間可能 sealed，或 getter 每次回新物件：
+        // 直接補屬性會默默失效（fixture 實證 panel
+        // webNavigation 補完仍 missing）。探針驗證，失敗就
+        // 以合併副本取代 chrome[name]。
+        var ns = chrome[name];
+        var probeOk = false;
+        try {
+          ns.__argonProbe = 1;
+          probeOk = chrome[name].__argonProbe === 1;
+          delete ns.__argonProbe;
+        } catch (e) {}
+        if (probeOk) return ns;
+        var copy = {};
+        try {
+          for (var k in ns) { try { copy[k] = ns[k]; } catch (e) {} }
+          Object.getOwnPropertyNames(ns).forEach(function (key) {
+            if (!(key in copy)) {
+              try { copy[key] = ns[key]; } catch (e) {}
+            }
+          });
+        } catch (e) {}
+        try {
+          Object.defineProperty(chrome, name,
+            { value: copy, writable: true, configurable: true });
+        } catch (e) {
+          try { chrome[name] = copy; } catch (_) {}
+        }
+        return chrome[name] === copy ? copy : ns;
       }
 
       if (inExtensionContext) {
