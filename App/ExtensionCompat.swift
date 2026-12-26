@@ -10,7 +10,7 @@ enum ExtensionCompat {
     /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
     /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
     /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
-    static let compatVersion = 14
+    static let compatVersion = 15
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -240,11 +240,16 @@ enum ExtensionCompat {
       // 若不允許就還原原生 chrome 走舊路徑。
       (function installChromeProxy() {
         var nativeChrome = chrome;
-        var wrapCache = new WeakMap();
-        function wrap(target, isChrome) {
+        var namespaceProxies = {};
+        // WebKit host 物件每次存取 chrome.runtime/webNavigation
+        // 可能回傳新的 wrapper 物件：override 若綁在單一 wrapper
+        // 身分上，下次存取就消失（fixture stage=done 但 panel
+        // webNavigation 仍 missing）。命名空間 Proxy 以名稱快取
+        // 保持身分穩定，原生屬性每次向 nativeChrome 重新解析
+        // fresh wrapper，函數 bind 到 fresh 物件。
+        function wrap(target, isChrome, provider) {
           if (!target || typeof target !== 'object'
               || Array.isArray(target)) return target;
-          if (wrapCache.has(target)) return wrapCache.get(target);
           var overrides = {};
           var bound = {};
           var proxy = new Proxy(target, {
@@ -252,19 +257,19 @@ enum ExtensionCompat {
               if (Object.prototype.hasOwnProperty.call(overrides, prop)) {
                 return overrides[prop];
               }
-              var value = Reflect.get(t, prop, t);
+              var fresh = provider ? (provider() || t) : t;
+              var value = Reflect.get(fresh, prop, fresh);
               // own property 若 non-configurable，Proxy invariant
               // 要求回傳原值：bind/wrap 都會拋 TypeError 中斷
               // polyfill（panel 與 background descriptor 可能不同）
-              var ownDesc = Object.getOwnPropertyDescriptor(t, prop);
+              var ownDesc = Object.getOwnPropertyDescriptor(fresh, prop);
               if (ownDesc && !ownDesc.configurable
                   && (('value' in ownDesc && !ownDesc.writable)
                       || ('get' in ownDesc && !ownDesc.set))) {
                 return value;
               }
               if (typeof value === 'function') {
-                if (!bound[prop]) bound[prop] = value.bind(t);
-                return bound[prop];
+                return value.bind(fresh);
               }
               // 只包裝 chrome 本身與 runtime/webNavigation 兩個
               // 需要 override 的命名空間；其他物件（tabs、storage、
@@ -272,7 +277,14 @@ enum ExtensionCompat {
               // （fixture runtime.sendMessage/connect 因此失敗）。
               if (isChrome && value && typeof value === 'object'
                   && (prop === 'runtime' || prop === 'webNavigation')) {
-                return wrap(value, false);
+                if (!namespaceProxies[prop]) {
+                  namespaceProxies[prop] = wrap(value, false,
+                    function () {
+                      return Reflect.get(nativeChrome, prop,
+                                         nativeChrome);
+                    });
+                }
+                return namespaceProxies[prop];
               }
               return value;
             },
@@ -318,7 +330,6 @@ enum ExtensionCompat {
               return Object.getOwnPropertyDescriptor(t, prop);
             }
           });
-          wrapCache.set(target, proxy);
           return proxy;
         }
         var proxied = wrap(nativeChrome, true);
@@ -425,7 +436,7 @@ enum ExtensionCompat {
           hasDocument: typeof document !== 'undefined',
           serviceWorker: typeof navigator !== 'undefined'
             ? typeof navigator.serviceWorker : 'no-navigator',
-          compatVersion: 14
+          compatVersion: 15
         }).catch(function () {});
         var reportError = function (kind, message) {
           bridge('diag.contextError', {
