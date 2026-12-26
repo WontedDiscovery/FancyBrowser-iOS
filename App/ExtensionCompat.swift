@@ -10,7 +10,7 @@ enum ExtensionCompat {
     /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
     /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
     /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
-    static let compatVersion = 18
+    static let compatVersion = 19
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -441,7 +441,7 @@ enum ExtensionCompat {
           hasDocument: typeof document !== 'undefined',
           serviceWorker: typeof navigator !== 'undefined'
             ? typeof navigator.serviceWorker : 'no-navigator',
-          compatVersion: 18
+          compatVersion: 19
         }).catch(function () {});
         var reportError = function (kind, message) {
           bridge('diag.contextError', {
@@ -1136,27 +1136,12 @@ enum ExtensionCompat {
         };
         setProp(chrome.runtime, 'connectNative', connectNativeWrapper);
         setProp(chrome.runtime, 'sendNativeMessage', sendNativeWrapper);
-        // WebKit 的 runtime 物件可能 sealed 或每次存取回新物件，
-        // 直接賦值會默默失效（fixture 實證：port 形狀對但
-        // lastError 沒被設定）。驗證失敗就以 prototype shadow
-        // 取代 chrome.runtime，原生屬性經原型鏈保留。
-        if (chrome.runtime.connectNative !== connectNativeWrapper
-            || chrome.runtime.sendNativeMessage !== sendNativeWrapper) {
-          var shadow = Object.create(origRuntime);
-          // 原型上的原生屬性若 non-writable，直接賦值會默默失效，
-          // 必須 defineProperty 在 shadow 上遮蔽
-          Object.defineProperty(shadow, 'connectNative',
-            { value: connectNativeWrapper, writable: true,
-              configurable: true });
-          Object.defineProperty(shadow, 'sendNativeMessage',
-            { value: sendNativeWrapper, writable: true,
-              configurable: true });
-          try {
-            Object.defineProperty(chrome, 'runtime',
-              { value: shadow, writable: true, configurable: true });
-          } catch (e) {
-            try { chrome.runtime = shadow; } catch (_) {}
-          }
+        // 不做 prototype shadow 取代 chrome.runtime：shadow 物件
+        // 會讓 sendMessage/connect 的 this 不是原生 runtime，
+        // 訊息路由失效（fixture reply=undefined、connect 回
+        // undefined）。wrapper 裝不上時用原生 connectNative
+        // 行為（形狀正確的 port + 非同步斷開帶 port.error）。
+      }
         }
       }
 
