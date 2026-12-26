@@ -134,13 +134,13 @@ enum ExtensionPackage {
         "declarativeNetRequest", "declarativeNetRequestFeedback",
         "declarativeNetRequestWithHostAccess", "menus", "nativeMessaging",
         "scripting", "storage", "tabs", "unlimitedStorage",
-        "webNavigation", "webRequest"
+        "webRequest"
     ]
 
     /// Argon 相容層接手的權限（自 manifest 移除，polyfill 提供 API）
     static let compatPermissions: Set<String> = [
         "debugger", "sidePanel", "tabGroups", "management",
-        "notifications", "offscreen", "identity"
+        "notifications", "offscreen", "identity", "webNavigation"
     ]
 
     static var extensionsRoot: URL {

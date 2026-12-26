@@ -10,7 +10,7 @@ enum ExtensionCompat {
     /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
     /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
     /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
-    static let compatVersion = 20
+    static let compatVersion = 21
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -227,163 +227,11 @@ enum ExtensionCompat {
       if (typeof chrome === 'undefined' || !chrome.runtime) return;
       if (chrome.__argonCompat) return;
 
-      // WebKit 的 chrome.* 命名空間物件 sealed 且 prototype 也
-      // 不可寫：instance 賦值、defineProperty、prototype 補屬性、
-      // 合併副本取代 chrome[name] 全部實證無效（fixture 連三輪
-      // 22/24：panel webNavigation missing、connectNative 仍走
-      // 原生 port）。但 globalThis.chrome 本身 writable/
-      // configurable（fixture descriptor 實證），所以把全域
-      // chrome 換成 Proxy：讀取轉發原生（函數 bind 回原生
-      // 物件、子物件遞迴包裝並快取），寫入存進 override 表，
-      // 之後讀取優先回 override。補件與 wrapper 因此真的生效，
-      // 原生 API 行為不變。安裝後探針驗證，Proxy invariant
-      // 若不允許就還原原生 chrome 走舊路徑。
-      (function installChromeProxy() {
-        // 只在 background context 安裝 Proxy：panel/popup/options
-        // 換掉全域 chrome 會讓 runtime.sendMessage/connect 路由
-        // 失效（fixture 實證 reply=undefined、port disconnected）。
-        // webNavigation 缺件拋錯發生在 background（2.0.12 實機），
-        // panel 保持原生 chrome 不動。
-        try {
-          var pathname = (typeof location !== 'undefined'
-            && location.pathname) || '';
-          var manifest = (typeof __argonOriginalManifest !== 'undefined')
-            ? __argonOriginalManifest : {};
-          var pagePaths = [
-            manifest.side_panel && manifest.side_panel.default_path,
-            manifest.action && manifest.action.default_popup,
-            manifest.browser_action
-              && manifest.browser_action.default_popup,
-            manifest.options_page,
-            manifest.options_ui && manifest.options_ui.page
-          ].filter(Boolean).map(function (path) {
-            return '/' + String(path).replace(/^\//, '');
-          });
-          if (pagePaths.indexOf(pathname) >= 0) return;
-        } catch (e) {}
-        var nativeChrome = chrome;
-        var namespaceProxies = {};
-        // WebKit host 物件每次存取 chrome.runtime/webNavigation
-        // 可能回傳新的 wrapper 物件：override 若綁在單一 wrapper
-        // 身分上，下次存取就消失（fixture stage=done 但 panel
-        // webNavigation 仍 missing）。命名空間 Proxy 以名稱快取
-        // 保持身分穩定，原生屬性每次向 nativeChrome 重新解析
-        // fresh wrapper，函數 bind 到 fresh 物件。
-        function wrap(target, isChrome, provider) {
-          if (!target || typeof target !== 'object'
-              || Array.isArray(target)) return target;
-          var overrides = {};
-          var bound = {};
-          var proxy = new Proxy(target, {
-            get: function (t, prop) {
-              if (Object.prototype.hasOwnProperty.call(overrides, prop)) {
-                return overrides[prop];
-              }
-              var fresh = provider ? (provider() || t) : t;
-              var value = Reflect.get(fresh, prop, fresh);
-              // own property 若 non-configurable，Proxy invariant
-              // 要求回傳原值：bind/wrap 都會拋 TypeError 中斷
-              // polyfill（panel 與 background descriptor 可能不同）
-              var ownDesc = Object.getOwnPropertyDescriptor(fresh, prop);
-              if (ownDesc && !ownDesc.configurable
-                  && (('value' in ownDesc && !ownDesc.writable)
-                      || ('get' in ownDesc && !ownDesc.set))) {
-                return value;
-              }
-              if (typeof value === 'function') {
-                return value.bind(fresh);
-              }
-              // 只包裝 chrome 本身與 runtime/webNavigation 兩個
-              // 需要 override 的命名空間；其他物件（tabs、storage、
-              // event 物件等）回原生，避免 this brand check 失效
-              // （fixture runtime.sendMessage/connect 因此失敗）。
-              // runtime 不包裝：Proxy runtime 會讓
-              // sendMessage/connect 訊息路由失效（fixture 實證
-              // reply=undefined、port disconnected）。connectNative
-              // 原生行為已是形狀正確的 port + 非同步斷開帶
-              // port.error，不需 wrapper 攔截。
-              if (isChrome && value && typeof value === 'object'
-                  && prop === 'webNavigation') {
-                if (!namespaceProxies[prop]) {
-                  namespaceProxies[prop] = wrap(value, false,
-                    function () {
-                      return Reflect.get(nativeChrome, prop,
-                                         nativeChrome);
-                    });
-                }
-                return namespaceProxies[prop];
-              }
-              return value;
-            },
-            set: function (t, prop, value) {
-              overrides[prop] = value;
-              delete bound[prop];
-              return true;
-            },
-            deleteProperty: function (t, prop) {
-              delete overrides[prop];
-              delete bound[prop];
-              return true;
-            },
-            defineProperty: function (t, prop, descriptor) {
-              if (descriptor && 'value' in descriptor) {
-                overrides[prop] = descriptor.value;
-                delete bound[prop];
-                return true;
-              }
-              return Reflect.defineProperty(t, prop, descriptor);
-            },
-            has: function (t, prop) {
-              return prop in overrides || prop in t;
-            },
-            ownKeys: function (t) {
-              var keys = Reflect.ownKeys(t);
-              Object.keys(overrides).forEach(function (k) {
-                if (keys.indexOf(k) < 0) keys.push(k);
-              });
-              return keys;
-            },
-            getOwnPropertyDescriptor: function (t, prop) {
-              if (Object.prototype.hasOwnProperty.call(overrides, prop)) {
-                var nativeDesc =
-                  Object.getOwnPropertyDescriptor(t, prop);
-                if (nativeDesc && !nativeDesc.configurable
-                    && !nativeDesc.writable && 'value' in nativeDesc) {
-                  return nativeDesc;
-                }
-                return { value: overrides[prop], writable: true,
-                         enumerable: true, configurable: true };
-              }
-              return Object.getOwnPropertyDescriptor(t, prop);
-            }
-          });
-          return proxy;
-        }
-        var proxied = wrap(nativeChrome, true);
-        try { globalThis.chrome = proxied; } catch (e) {}
-        if (globalThis.chrome !== proxied) {
-          try {
-            Object.defineProperty(globalThis, 'chrome',
-              { value: proxied, writable: true, configurable: true });
-          } catch (e) {}
-        }
-        if (globalThis.chrome !== proxied) return;
-        try {
-          // 探針：Proxy invariant 不允許時讀取會拋 TypeError
-          void chrome.runtime;
-          void chrome.webNavigation;
-          void chrome.runtime.connectNative;
-        } catch (e) {
-          try { globalThis.chrome = nativeChrome; } catch (_) {}
-          return;
-        }
-        try {
-          if (typeof browser !== 'undefined' && browser
-              && browser !== proxied && browser.runtime) {
-            globalThis.browser = proxied;
-          }
-        } catch (e) {}
-      })();
+      // 不換全域 chrome、不包裝 runtime：Proxy/shadow 都會讓
+      // runtime.sendMessage/connect 路由失效（fixture 實證）。
+      // webNavigation 改由 manifest 移除權限、polyfill 以
+      // defineNamespace 提供完整事件集（宿主合成推播），
+      // 比照 debugger/sidePanel 的相容層接手方式。
       try { chrome.__argonCompat = true; } catch (e) {}
       globalThis.__argonStage = 'proxy';
 
@@ -463,7 +311,7 @@ enum ExtensionCompat {
           hasDocument: typeof document !== 'undefined',
           serviceWorker: typeof navigator !== 'undefined'
             ? typeof navigator.serviceWorker : 'no-navigator',
-          compatVersion: 20
+          compatVersion: 21
         }).catch(function () {});
         var reportError = function (kind, message) {
           bridge('diag.contextError', {
@@ -985,7 +833,8 @@ enum ExtensionCompat {
 
       // ---- permissions: compat permissions count as granted ----
       var COMPAT_PERMISSIONS = ['debugger', 'sidePanel', 'tabGroups',
-        'management', 'notifications', 'offscreen', 'identity'];
+        'management', 'notifications', 'offscreen', 'identity',
+        'webNavigation'];
       if (chrome.permissions) {
         if (chrome.permissions.contains) {
           var origContains = chrome.permissions.contains.bind(chrome.permissions);
