@@ -10,7 +10,7 @@ enum ExtensionCompat {
     /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
     /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
     /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
-    static let compatVersion = 10
+    static let compatVersion = 11
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -230,6 +230,47 @@ enum ExtensionCompat {
 
       var BRIDGE_ID = 'com.wonteddiscovery.argon.bridge';
 
+      // WebKit 的 chrome.* 命名空間物件可能 sealed：instance 賦值
+      // 與 defineProperty 都默默/拋錯失效，chrome 本身也可能無法
+      // 取代命名空間（fixture 22/24 實證：webNavigation 補完與
+      // connectNative wrapper 都沒生效）。依序嘗試 instance 賦值、
+      // instance defineProperty、prototype chain defineProperty；
+      // 每步驗證讀回值，成功才算數。
+      function setProp(obj, name, value) {
+        if (!obj) return false;
+        try { obj[name] = value; } catch (e) {}
+        try { if (obj[name] === value) return true; } catch (e) {}
+        try {
+          Object.defineProperty(obj, name,
+            { value: value, writable: true, configurable: true });
+          if (obj[name] === value) return true;
+        } catch (e) {}
+        var proto = null;
+        try { proto = Object.getPrototypeOf(obj); } catch (e) {}
+        while (proto && proto !== Object.prototype) {
+          try {
+            Object.defineProperty(proto, name,
+              { value: value, writable: true, configurable: true });
+            if (obj[name] === value) return true;
+          } catch (e) {}
+          try { proto = Object.getPrototypeOf(proto); }
+          catch (e) { break; }
+        }
+        return false;
+      }
+      function setRuntimeLastError(text) {
+        if (text) {
+          setProp(chrome.runtime, 'lastError', { message: text });
+        } else {
+          try { delete chrome.runtime.lastError; } catch (e) {}
+          try {
+            if (chrome.runtime.lastError) {
+              setProp(chrome.runtime, 'lastError', undefined);
+            }
+          } catch (e) {}
+        }
+      }
+
       function lastErrorMessage() {
         try { return chrome.runtime.lastError && chrome.runtime.lastError.message; }
         catch (e) { return null; }
@@ -263,7 +304,7 @@ enum ExtensionCompat {
           hasDocument: typeof document !== 'undefined',
           serviceWorker: typeof navigator !== 'undefined'
             ? typeof navigator.serviceWorker : 'no-navigator',
-          compatVersion: 10
+          compatVersion: 11
         }).catch(function () {});
         var reportError = function (kind, message) {
           bridge('diag.contextError', {
@@ -293,13 +334,10 @@ enum ExtensionCompat {
           promise.then(function (value) { callback(value); },
                        function (err) {
                          // Surface through runtime.lastError like Chrome.
-                         try {
-                           Object.defineProperty(chrome.runtime, 'lastError',
-                             { value: { message: String(err && err.message || err) },
-                               configurable: true });
-                         } catch (e) {}
+                         setRuntimeLastError(
+                           String(err && err.message || err));
                          callback(undefined);
-                         try { delete chrome.runtime.lastError; } catch (e) {}
+                         setRuntimeLastError(null);
                        });
           return undefined;
         }
@@ -363,13 +401,7 @@ enum ExtensionCompat {
 
       function defineNamespace(name, impl) {
         if (chrome[name]) return false;
-        try {
-          Object.defineProperty(chrome, name,
-            { value: impl, writable: true, configurable: true });
-          return true;
-        } catch (e) {
-          try { chrome[name] = impl; return !!chrome[name]; } catch (_) { return false; }
-        }
+        return setProp(chrome, name, impl);
       }
 
       // Gap namespaces exist only in extension contexts (background,
@@ -932,14 +964,11 @@ enum ExtensionCompat {
           disconnected = true;
           var text = 'Specified native messaging host not found.';
           port.error = { message: text };
-          try {
-            Object.defineProperty(chrome.runtime, 'lastError',
-              { value: { message: text }, configurable: true });
-          } catch (e) {}
+          setRuntimeLastError(text);
           disconnectListeners.slice().forEach(function (fn) {
             try { fn(port); } catch (e) {}
           });
-          try { delete chrome.runtime.lastError; } catch (e) {}
+          setRuntimeLastError(null);
         }, 300);
         return port;
       }
@@ -966,10 +995,8 @@ enum ExtensionCompat {
           return dual(Promise.reject(new Error(
             'Specified native messaging host not found.')), callback);
         };
-        try { chrome.runtime.connectNative = connectNativeWrapper; }
-        catch (e) {}
-        try { chrome.runtime.sendNativeMessage = sendNativeWrapper; }
-        catch (e) {}
+        setProp(chrome.runtime, 'connectNative', connectNativeWrapper);
+        setProp(chrome.runtime, 'sendNativeMessage', sendNativeWrapper);
         // WebKit 的 runtime 物件可能 sealed 或每次存取回新物件，
         // 直接賦值會默默失效（fixture 實證：port 形狀對但
         // lastError 沒被設定）。驗證失敗就以 prototype shadow
@@ -1003,7 +1030,7 @@ enum ExtensionCompat {
       function ensureEvent(ns, name, eventName) {
         if (!ns) return;
         if (!ns[name] || typeof ns[name].addListener !== 'function') {
-          try { ns[name] = makeEvent(eventName || name); } catch (e) {}
+          setProp(ns, name, makeEvent(eventName || name));
         }
       }
       function ensureEvents(ns, prefix, names) {
@@ -1021,7 +1048,7 @@ enum ExtensionCompat {
       }
       function ensureMethod(ns, name, impl) {
         if (ns && typeof ns[name] !== 'function') {
-          try { ns[name] = impl; } catch (e) {}
+          setProp(ns, name, impl);
         }
       }
       function ensureNamespace(name, impl) {
@@ -1029,36 +1056,12 @@ enum ExtensionCompat {
           defineNamespace(name, impl);
           return chrome[name];
         }
-        // 原生命名空間可能 sealed，或 getter 每次回新物件：
-        // 直接補屬性會默默失效（fixture 實證 panel
-        // webNavigation 補完仍 missing）。探針驗證，失敗就
-        // 以合併副本取代 chrome[name]。
-        var ns = chrome[name];
-        var probeOk = false;
-        try {
-          ns.__argonProbe = 1;
-          probeOk = chrome[name].__argonProbe === 1;
-          delete ns.__argonProbe;
-        } catch (e) {}
-        if (probeOk) return ns;
-        var copy = {};
-        try {
-          for (var k in ns) { try { copy[k] = ns[k]; } catch (e) {} }
-          Object.getOwnPropertyNames(ns).forEach(function (key) {
-            if (!(key in copy)) {
-              try { copy[key] = ns[key]; } catch (e) {}
-            }
-          });
-        } catch (e) {}
-        try {
-          Object.defineProperty(chrome, name,
-            { value: copy, writable: true, configurable: true });
-        } catch (e) {
-          try { chrome[name] = copy; } catch (_) {}
-        }
-        return chrome[name] === copy ? copy : ns;
+        // 原生命名空間可能 sealed，chrome 上的命名空間屬性也
+        // 可能不可取代（合併副本取代法 fixture 實證無效）。
+        // 直接回傳原生物件，缺件由 ensureEvent/ensureMethod 的
+        // setProp 經 prototype chain 補上並驗證讀回。
+        return chrome[name];
       }
-
       if (inExtensionContext) {
         // webNavigation：事件全補齊；宿主合成推播分頁導航事件
         var webNav = ensureNamespace('webNavigation', {});
@@ -1191,7 +1194,7 @@ enum ExtensionCompat {
             typeof callback === 'function' ? callback : undefined);
         });
         if (!chrome.browserAction) {
-          try { chrome.browserAction = action; } catch (e) {}
+          setProp(chrome, 'browserAction', action);
         }
         var commands = ensureNamespace('commands', {});
         ensureEvent(commands, 'onCommand', 'commands.onCommand');

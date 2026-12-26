@@ -253,11 +253,13 @@ enum ExtensionFixture {
         && typeof nativePort.disconnect === 'function');
       chrome.storage.local.set({
         bgNativePort: shapeOk ? 'shape-ok' : 'shape-bad' });
-      nativePort.onDisconnect.addListener(function () {
+      nativePort.onDisconnect.addListener(function (port) {
         var err = chrome.runtime.lastError;
         chrome.storage.local.set({
           bgNativePort: 'shape-ok disconnected lastError='
-            + (err && err.message || 'none') });
+            + (err && err.message || 'none')
+            + ' portError='
+            + ((port && port.error && port.error.message) || 'none') });
       });
     } catch (e) {
       try {
@@ -590,11 +592,22 @@ enum ExtensionFixture {
           var items = await chrome.storage.local.get('bgWebNav');
           if (items && items.bgWebNav) {
             assert(items.bgWebNav === 'ok', items.bgWebNav);
-            assert(chrome.webNavigation
-              && chrome.webNavigation.onCreatedNavigationTarget
-              && typeof chrome.webNavigation.onCreatedNavigationTarget
-                   .addListener === 'function',
-              'panel webNavigation missing');
+            var wn = chrome.webNavigation;
+            assert(wn && wn.onCreatedNavigationTarget
+              && typeof wn.onCreatedNavigationTarget.addListener
+                   === 'function',
+              'panel webNavigation missing extChrome='
+                + Object.isExtensible(chrome)
+                + ' extWN=' + (wn && Object.isExtensible(wn))
+                + ' extWNProto=' + (wn && Object.isExtensible(
+                    Object.getPrototypeOf(wn)))
+                + ' extRuntime=' + Object.isExtensible(chrome.runtime)
+                + ' descChromeWN=' + JSON.stringify(
+                    Object.getOwnPropertyDescriptor(chrome,
+                      'webNavigation') || null)
+                + ' descGlobalChrome=' + JSON.stringify(
+                    Object.getOwnPropertyDescriptor(globalThis,
+                      'chrome') || null));
             return 'bg+panel ok';
           }
           await new Promise(function (r) { setTimeout(r, 500); });
