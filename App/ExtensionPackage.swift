@@ -422,6 +422,12 @@ enum ExtensionPackage {
                     to: patchedRoot.appendingPathComponent(bootFile),
                     options: .atomic)
                 if isModule {
+                    // module service worker 在 WebKit 下未啟動
+                    // （fixture module background 無自報，21/22 PASS
+                    // 唯一 FAIL）。改走 background page + module
+                    // script：document 環境、chrome API 齊全，
+                    // import 相對 chunk 照常解析，boot shim 合成
+                    // SW lifecycle 事件。
                     let wrapperName = "__argon_sw.js"
                     let wrapper = "import './\(bootFile)';\n"
                         + "import './\(compatFile)';\n"
@@ -429,7 +435,19 @@ enum ExtensionPackage {
                     try Data(wrapper.utf8).write(
                         to: patchedRoot.appendingPathComponent(wrapperName),
                         options: .atomic)
-                    background["service_worker"] = wrapperName
+                    let pageName = "__argon_bg.html"
+                    let page = "<!DOCTYPE html><html><head>"
+                        + "<meta charset=\"utf-8\"></head><body>"
+                        + "<script type=\"module\" "
+                        + "src=\"/\(wrapperName)\"></script>"
+                        + "</body></html>"
+                    try Data(page.utf8).write(
+                        to: patchedRoot.appendingPathComponent(pageName),
+                        options: .atomic)
+                    background.removeValue(forKey: "service_worker")
+                    background.removeValue(forKey: "type")
+                    background["page"] = pageName
+                    background["persistent"] = false
                 } else {
                     // 非 module 的 MV3 service worker 改走 WebKit 的
                     // background scripts（document/event page 環境）：

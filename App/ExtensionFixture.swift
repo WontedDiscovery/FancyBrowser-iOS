@@ -549,7 +549,7 @@ enum ExtensionFixture {
         throw new Error('bgSwRegister missing');
       });
       await check('module background started', async function () {
-        for (var i = 0; i < 16; i++) {
+        for (var i = 0; i < 10; i++) {
           var reply = await new Promise(function (resolve) {
             chrome.runtime.sendNativeMessage(
               'com.wonteddiscovery.argon.bridge',
