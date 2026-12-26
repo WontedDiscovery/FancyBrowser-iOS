@@ -150,7 +150,7 @@ enum ExtensionCompat {
             globalThis.importScripts = function () {
               for (var i = 0; i < arguments.length; i++) {
                 var raw = String(arguments[i]);
-                var url = /^https?:\/\//.test(raw) ? raw
+                var url = /^https?:/.test(raw) ? raw
                   : location.origin + '/'
                     + (raw.charAt(0) === '/' ? raw.slice(1)
                        : (globalThis.__argonBackgroundDir
