@@ -145,11 +145,7 @@ jobs:
         if: env.VERIFY == 'true'
         run: |
           set -euo pipefail
-          NOTES=$(printf '%s
-
-%s
-
-%s' 'Argon 2.0.12 — 擴充功能 background 啟動修復：serviceWorker stub 提前至相容層最前涵蓋 background context；background boot shim（importScripts/lifecycle 事件合成，module 與 classic 皆先行）；compat 心跳與 context 錯誤回報、診斷補 background 型態與 NSError domain/code；panel iframe opacity/postMessage 探針與靜默 iframe 看門狗；fixture 自檢新增 background register 與 module background 啟動證明。' '⚠️ 原型版：第三方擴充功能的登入/配對與完整 agent 相容性仍待實機驗證（例如 Muse from Meta panel 內嵌頁面是否接受 Argon 的 extension origin，需安裝後實測並回傳診斷）。Argon 不內建任何第三方擴充功能，請自行匯入或以 ID 安裝。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
+          NOTES=$(printf '%s  %s  %s' 'Argon 2.0.12 — 擴充功能 background 啟動修復：serviceWorker stub 提前至相容層最前涵蓋 background context；background boot shim（importScripts/lifecycle 事件合成，module 與 classic 皆先行）；compat 心跳與 context 錯誤回報、診斷補 background 型態與 NSError domain/code；panel iframe opacity/postMessage 探針與靜默 iframe 看門狗；fixture 自檢新增 background register 與 module background 啟動證明。' '⚠️ 原型版：第三方擴充功能的登入/配對與完整 agent 相容性仍待實機驗證（例如 Muse from Meta panel 內嵌頁面是否接受 Argon 的 extension origin，需安裝後實測並回傳診斷）。Argon 不內建任何第三方擴充功能，請自行匯入或以 ID 安裝。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa --clobber
             gh release edit "$RELEASE_TAG" --notes "$NOTES"
