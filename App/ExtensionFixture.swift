@@ -164,25 +164,35 @@ enum ExtensionFixture {
     // MARK: fixture 內容
 
     private static let backgroundJS = """
-    chrome.runtime.onInstalled.addListener(function () {
-      chrome.storage.local.set({ installedAt: Date.now() });
-    });
-    if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
-      chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
-    }
-    if (chrome.contextMenus) {
-      chrome.contextMenus.create({
-        id: 'argon-fixture-menu',
-        title: 'Argon 測試選單',
-        contexts: ['page']
-      });
-    }
+    // onConnect 先註冊：SW 重啟時 contextMenus.create 重複 id
+    // 可能同步拋錯，排在後面會讓 port listener 永遠掛不上。
     chrome.runtime.onConnect.addListener(function (port) {
       if (port.name !== 'argon-fixture') return;
       port.onMessage.addListener(function (msg) {
         port.postMessage({ echo: msg && msg.ping });
       });
     });
+    chrome.runtime.onMessage.addListener(function (msg, sender, reply) {
+      if (msg && msg.ping) { reply({ echo: msg.ping }); return true; }
+    });
+    try { chrome.storage.local.set({ bgReadyAt: Date.now() }); } catch (e) {}
+    chrome.runtime.onInstalled.addListener(function () {
+      chrome.storage.local.set({ installedAt: Date.now() });
+    });
+    try {
+      if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
+        chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
+      }
+    } catch (e) {}
+    try {
+      if (chrome.contextMenus) {
+        chrome.contextMenus.create({
+          id: 'argon-fixture-menu',
+          title: 'Argon 測試選單',
+          contexts: ['page']
+        }, function () { void chrome.runtime.lastError; });
+      }
+    } catch (e) {}
     """
 
     private static let contentJS = """
@@ -412,6 +422,11 @@ enum ExtensionFixture {
         var ready = await navigator.serviceWorker.ready;
         assert(ready, 'no ready registration');
         return 'scope=' + reg.scope;
+      });
+      await check('runtime.sendMessage background', async function () {
+        var reply = await chrome.runtime.sendMessage({ ping: 'hi' });
+        assert(reply && reply.echo === 'hi', JSON.stringify(reply));
+        return 'echo=hi';
       });
       await check('runtime.connect background port', async function () {
         var reply = await new Promise(function (resolve, reject) {
