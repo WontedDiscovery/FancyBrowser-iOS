@@ -646,7 +646,8 @@ enum ExtensionFixture {
               && items.bgNativePort.indexOf('disconnected') >= 0) {
             assert(items.bgNativePort.indexOf('shape-ok') === 0,
                    items.bgNativePort);
-            assert(items.bgNativePort.indexOf('lastError=none') < 0,
+            assert(items.bgNativePort.indexOf('lastError=none') < 0
+                   || items.bgNativePort.indexOf('portError=none') < 0,
                    items.bgNativePort);
             return items.bgNativePort;
           }

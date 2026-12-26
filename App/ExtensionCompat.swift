@@ -10,7 +10,7 @@ enum ExtensionCompat {
     /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
     /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
     /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
-    static let compatVersion = 17
+    static let compatVersion = 18
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -275,8 +275,13 @@ enum ExtensionCompat {
               // 需要 override 的命名空間；其他物件（tabs、storage、
               // event 物件等）回原生，避免 this brand check 失效
               // （fixture runtime.sendMessage/connect 因此失敗）。
+              // runtime 不包裝：Proxy runtime 會讓
+              // sendMessage/connect 訊息路由失效（fixture 實證
+              // reply=undefined、port disconnected）。connectNative
+              // 原生行為已是形狀正確的 port + 非同步斷開帶
+              // port.error，不需 wrapper 攔截。
               if (isChrome && value && typeof value === 'object'
-                  && (prop === 'runtime' || prop === 'webNavigation')) {
+                  && prop === 'webNavigation') {
                 if (!namespaceProxies[prop]) {
                   namespaceProxies[prop] = wrap(value, false,
                     function () {
@@ -436,7 +441,7 @@ enum ExtensionCompat {
           hasDocument: typeof document !== 'undefined',
           serviceWorker: typeof navigator !== 'undefined'
             ? typeof navigator.serviceWorker : 'no-navigator',
-          compatVersion: 17
+          compatVersion: 18
         }).catch(function () {});
         var reportError = function (kind, message) {
           bridge('diag.contextError', {
