@@ -90,7 +90,17 @@ enum ExtensionFixture {
     } catch (e) {
       report('throw chunk=' + chunkValue + ' ' + (e && e.message || e));
     }
+    try {
+      chrome.storage.local.set({ bgRuntimeDiag:
+        'onMessage=' + typeof chrome.runtime.onMessage
+        + ' add=' + typeof (chrome.runtime.onMessage
+            && chrome.runtime.onMessage.addListener)
+        + ' onConnect=' + typeof chrome.runtime.onConnect
+        + ' send=' + typeof chrome.runtime.sendMessage
+        + ' stage=' + globalThis.__argonStage });
+    } catch (e) {}
     chrome.runtime.onMessage.addListener(function (msg, sender, reply) {
+      try { chrome.storage.local.set({ bgMsgReceived: String(msg && msg.ping) }); } catch (e) {}
       if (msg && msg.ping) { reply({ echo: msg.ping }); return true; }
     });
     """
@@ -554,7 +564,16 @@ enum ExtensionFixture {
       });
       await check('runtime.sendMessage background', async function () {
         var reply = await chrome.runtime.sendMessage({ ping: 'hi' });
-        assert(reply && reply.echo === 'hi', JSON.stringify(reply));
+        var diag = await chrome.storage.local.get(
+          ['bgRuntimeDiag', 'bgMsgReceived']);
+        assert(reply && reply.echo === 'hi',
+          'reply=' + JSON.stringify(reply)
+            + ' lastError=' + (chrome.runtime.lastError
+                && chrome.runtime.lastError.message)
+            + ' bg=' + JSON.stringify(diag)
+            + ' onMessage=' + typeof chrome.runtime.onMessage
+            + ' add=' + typeof (chrome.runtime.onMessage
+                && chrome.runtime.onMessage.addListener));
         return 'echo=hi';
       });
       await check('runtime.connect background port', async function () {
