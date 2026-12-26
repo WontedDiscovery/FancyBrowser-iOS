@@ -1142,8 +1142,6 @@ enum ExtensionCompat {
         // undefined）。wrapper 裝不上時用原生 connectNative
         // 行為（形狀正確的 port + 非同步斷開帶 port.error）。
       }
-        }
-      }
 
       globalThis.__argonStage = 'defensive';
       // ---- 防禦性補齊缺件（不拋錯打斷初始化）----
