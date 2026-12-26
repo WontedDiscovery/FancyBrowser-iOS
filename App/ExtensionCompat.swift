@@ -10,7 +10,7 @@ enum ExtensionCompat {
     /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
     /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
     /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
-    static let compatVersion = 11
+    static let compatVersion = 12
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -226,7 +226,111 @@ enum ExtensionCompat {
       } catch (e) {}
       if (typeof chrome === 'undefined' || !chrome.runtime) return;
       if (chrome.__argonCompat) return;
-      try { Object.defineProperty(chrome, '__argonCompat', { value: true }); } catch (e) {}
+
+      // WebKit 的 chrome.* 命名空間物件 sealed 且 prototype 也
+      // 不可寫：instance 賦值、defineProperty、prototype 補屬性、
+      // 合併副本取代 chrome[name] 全部實證無效（fixture 連三輪
+      // 22/24：panel webNavigation missing、connectNative 仍走
+      // 原生 port）。但 globalThis.chrome 本身 writable/
+      // configurable（fixture descriptor 實證），所以把全域
+      // chrome 換成 Proxy：讀取轉發原生（函數 bind 回原生
+      // 物件、子物件遞迴包裝並快取），寫入存進 override 表，
+      // 之後讀取優先回 override。補件與 wrapper 因此真的生效，
+      // 原生 API 行為不變。安裝後探針驗證，Proxy invariant
+      // 若不允許就還原原生 chrome 走舊路徑。
+      (function installChromeProxy() {
+        var nativeChrome = chrome;
+        var wrapCache = new WeakMap();
+        function wrap(target) {
+          if (!target || typeof target !== 'object'
+              || Array.isArray(target)) return target;
+          if (wrapCache.has(target)) return wrapCache.get(target);
+          var overrides = {};
+          var bound = {};
+          var proxy = new Proxy(target, {
+            get: function (t, prop) {
+              if (Object.prototype.hasOwnProperty.call(overrides, prop)) {
+                return overrides[prop];
+              }
+              var value = Reflect.get(t, prop, t);
+              if (typeof value === 'function') {
+                if (!bound[prop]) bound[prop] = value.bind(t);
+                return bound[prop];
+              }
+              if (value && typeof value === 'object') return wrap(value);
+              return value;
+            },
+            set: function (t, prop, value) {
+              overrides[prop] = value;
+              delete bound[prop];
+              return true;
+            },
+            deleteProperty: function (t, prop) {
+              delete overrides[prop];
+              delete bound[prop];
+              return true;
+            },
+            defineProperty: function (t, prop, descriptor) {
+              if (descriptor && 'value' in descriptor) {
+                overrides[prop] = descriptor.value;
+                delete bound[prop];
+                return true;
+              }
+              return Reflect.defineProperty(t, prop, descriptor);
+            },
+            has: function (t, prop) {
+              return prop in overrides || prop in t;
+            },
+            ownKeys: function (t) {
+              var keys = Reflect.ownKeys(t);
+              Object.keys(overrides).forEach(function (k) {
+                if (keys.indexOf(k) < 0) keys.push(k);
+              });
+              return keys;
+            },
+            getOwnPropertyDescriptor: function (t, prop) {
+              if (Object.prototype.hasOwnProperty.call(overrides, prop)) {
+                var nativeDesc =
+                  Object.getOwnPropertyDescriptor(t, prop);
+                if (nativeDesc && !nativeDesc.configurable
+                    && !nativeDesc.writable && 'value' in nativeDesc) {
+                  return nativeDesc;
+                }
+                return { value: overrides[prop], writable: true,
+                         enumerable: true, configurable: true };
+              }
+              return Object.getOwnPropertyDescriptor(t, prop);
+            }
+          });
+          wrapCache.set(target, proxy);
+          return proxy;
+        }
+        var proxied = wrap(nativeChrome);
+        try { globalThis.chrome = proxied; } catch (e) {}
+        if (globalThis.chrome !== proxied) {
+          try {
+            Object.defineProperty(globalThis, 'chrome',
+              { value: proxied, writable: true, configurable: true });
+          } catch (e) {}
+        }
+        if (globalThis.chrome !== proxied) return;
+        try {
+          // 探針：Proxy invariant 不允許時讀取會拋 TypeError
+          void chrome.runtime;
+          void chrome.webNavigation;
+          void chrome.runtime.connectNative;
+        } catch (e) {
+          try { globalThis.chrome = nativeChrome; } catch (_) {}
+          return;
+        }
+        try {
+          if (typeof browser !== 'undefined' && browser
+              && browser !== proxied && browser.runtime) {
+            globalThis.browser = proxied;
+          }
+        } catch (e) {}
+      })();
+      try { chrome.__argonCompat = true; } catch (e) {}
 
       var BRIDGE_ID = 'com.wonteddiscovery.argon.bridge';
 
@@ -304,7 +408,7 @@ enum ExtensionCompat {
           hasDocument: typeof document !== 'undefined',
           serviceWorker: typeof navigator !== 'undefined'
             ? typeof navigator.serviceWorker : 'no-navigator',
-          compatVersion: 11
+          compatVersion: 12
         }).catch(function () {});
         var reportError = function (kind, message) {
           bridge('diag.contextError', {
