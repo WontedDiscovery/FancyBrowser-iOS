@@ -601,7 +601,8 @@ enum ExtensionFixture {
             assert(wn && wn.onCreatedNavigationTarget
               && typeof wn.onCreatedNavigationTarget.addListener
                    === 'function',
-              'panel webNavigation missing wn=' + typeof wn
+              'panel webNavigation missing stage=' + globalThis.__argonStage
+                + ' wn=' + typeof wn
                 + ' compat=' + !!chrome.__argonCompat
                 + ' extC=' + Object.isExtensible(chrome)
                 + ' extWN=' + (wn && Object.isExtensible(wn))

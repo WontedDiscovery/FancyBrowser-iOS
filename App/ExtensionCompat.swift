@@ -10,7 +10,7 @@ enum ExtensionCompat {
     /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
     /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
     /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
-    static let compatVersion = 13
+    static let compatVersion = 14
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -241,7 +241,7 @@ enum ExtensionCompat {
       (function installChromeProxy() {
         var nativeChrome = chrome;
         var wrapCache = new WeakMap();
-        function wrap(target) {
+        function wrap(target, isChrome) {
           if (!target || typeof target !== 'object'
               || Array.isArray(target)) return target;
           if (wrapCache.has(target)) return wrapCache.get(target);
@@ -266,7 +266,14 @@ enum ExtensionCompat {
                 if (!bound[prop]) bound[prop] = value.bind(t);
                 return bound[prop];
               }
-              if (value && typeof value === 'object') return wrap(value);
+              // 只包裝 chrome 本身與 runtime/webNavigation 兩個
+              // 需要 override 的命名空間；其他物件（tabs、storage、
+              // event 物件等）回原生，避免 this brand check 失效
+              // （fixture runtime.sendMessage/connect 因此失敗）。
+              if (isChrome && value && typeof value === 'object'
+                  && (prop === 'runtime' || prop === 'webNavigation')) {
+                return wrap(value, false);
+              }
               return value;
             },
             set: function (t, prop, value) {
@@ -314,7 +321,7 @@ enum ExtensionCompat {
           wrapCache.set(target, proxy);
           return proxy;
         }
-        var proxied = wrap(nativeChrome);
+        var proxied = wrap(nativeChrome, true);
         try { globalThis.chrome = proxied; } catch (e) {}
         if (globalThis.chrome !== proxied) {
           try {
@@ -340,6 +347,7 @@ enum ExtensionCompat {
         } catch (e) {}
       })();
       try { chrome.__argonCompat = true; } catch (e) {}
+      globalThis.__argonStage = 'proxy';
 
       var BRIDGE_ID = 'com.wonteddiscovery.argon.bridge';
 
@@ -417,7 +425,7 @@ enum ExtensionCompat {
           hasDocument: typeof document !== 'undefined',
           serviceWorker: typeof navigator !== 'undefined'
             ? typeof navigator.serviceWorker : 'no-navigator',
-          compatVersion: 13
+          compatVersion: 14
         }).catch(function () {});
         var reportError = function (kind, message) {
           bridge('diag.contextError', {
@@ -608,6 +616,7 @@ enum ExtensionCompat {
         } catch (e) {}
       }
 
+      globalThis.__argonStage = 'sidePanel';
       // ---- sidePanel: hosted in Argon's bottom drawer ----
       var panelOptions = { enabled: true };
       var panelBehavior = { openPanelOnActionClick: false };
@@ -1026,6 +1035,7 @@ enum ExtensionCompat {
         };
       }
 
+      globalThis.__argonStage = 'connectNative';
       // ---- connectNative / sendNativeMessage（非 bridge host）----
       // iPhone 上沒有桌面 native messaging host。Chrome 行為是回傳
       // 形狀正確的 port、稍後非同步 onDisconnect 並在 callback 期間
@@ -1134,6 +1144,7 @@ enum ExtensionCompat {
         }
       }
 
+      globalThis.__argonStage = 'defensive';
       // ---- 防禦性補齊缺件（不拋錯打斷初始化）----
       // WebKit 的 chrome.* 表面不完整：2.0.12 實機 Muse background
       // 死在 chrome.webNavigation.onCreatedNavigationTarget
@@ -1377,6 +1388,7 @@ enum ExtensionCompat {
           });
         }
       }
+      globalThis.__argonStage = 'done';
     })();
     """#
 }
