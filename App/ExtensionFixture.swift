@@ -15,7 +15,7 @@ enum ExtensionFixture {
             "description": "Argon extension host self-test fixture",
             "permissions": ["storage", "scripting", "tabs", "tabGroups",
                             "debugger", "sidePanel", "contextMenus",
-                            "notifications", "alarms"],
+                            "notifications", "alarms", "webNavigation"],
             "host_permissions": ["<all_urls>"],
             "background": ["service_worker": "background.js"],
             "action": ["default_popup": "popup.html",
@@ -228,6 +228,43 @@ enum ExtensionFixture {
     // MARK: fixture 內容
 
     private static let backgroundJS = """
+    // background 啟動即存取 webNavigation 事件（比照真實擴充功能；
+    // WebKit 缺 onCreatedNavigationTarget 時這行拋 TypeError
+    // 中斷 background 初始化，2.0.12 實機證據）
+    try {
+      chrome.webNavigation.onCreatedNavigationTarget.addListener(
+        function () {});
+      chrome.webNavigation.onBeforeNavigate.addListener(function () {});
+      chrome.storage.local.set({ bgWebNav: 'ok' });
+    } catch (e) {
+      try {
+        chrome.storage.local.set({
+          bgWebNav: 'throw ' + (e && e.message || e) });
+      } catch (_) {}
+    }
+    // connectNative 連向不存在的桌面 host：必須回形狀正確的 port
+    // 且不拋錯，稍後非同步 onDisconnect 帶 lastError
+    try {
+      var nativePort = chrome.runtime.connectNative(
+        'com.example.unavailable-host');
+      var shapeOk = !!(nativePort && nativePort.onMessage
+        && nativePort.onDisconnect
+        && typeof nativePort.postMessage === 'function'
+        && typeof nativePort.disconnect === 'function');
+      chrome.storage.local.set({
+        bgNativePort: shapeOk ? 'shape-ok' : 'shape-bad' });
+      nativePort.onDisconnect.addListener(function () {
+        var err = chrome.runtime.lastError;
+        chrome.storage.local.set({
+          bgNativePort: 'shape-ok disconnected lastError='
+            + (err && err.message || 'none') });
+      });
+    } catch (e) {
+      try {
+        chrome.storage.local.set({
+          bgNativePort: 'throw ' + (e && e.message || e) });
+      } catch (_) {}
+    }
     // background 啟動即呼叫 navigator.serviceWorker.register
     // （比照真實擴充功能；stub 必須涵蓋 background context，
     // 否則這行拋 TypeError、background 啟動即死）
@@ -547,6 +584,38 @@ enum ExtensionFixture {
           await new Promise(function (r) { setTimeout(r, 500); });
         }
         throw new Error('bgSwRegister missing');
+      });
+      await check('background webNavigation events', async function () {
+        for (var i = 0; i < 10; i++) {
+          var items = await chrome.storage.local.get('bgWebNav');
+          if (items && items.bgWebNav) {
+            assert(items.bgWebNav === 'ok', items.bgWebNav);
+            assert(chrome.webNavigation
+              && chrome.webNavigation.onCreatedNavigationTarget
+              && typeof chrome.webNavigation.onCreatedNavigationTarget
+                   .addListener === 'function',
+              'panel webNavigation missing');
+            return 'bg+panel ok';
+          }
+          await new Promise(function (r) { setTimeout(r, 500); });
+        }
+        throw new Error('bgWebNav missing');
+      });
+      await check('connectNative unavailable host port', async function () {
+        for (var i = 0; i < 10; i++) {
+          var items = await chrome.storage.local.get('bgNativePort');
+          if (items && items.bgNativePort
+              && items.bgNativePort.indexOf('disconnected') >= 0) {
+            assert(items.bgNativePort.indexOf('shape-ok') === 0,
+                   items.bgNativePort);
+            assert(items.bgNativePort.indexOf('lastError=none') < 0,
+                   items.bgNativePort);
+            return items.bgNativePort;
+          }
+          await new Promise(function (r) { setTimeout(r, 500); });
+        }
+        throw new Error('bgNativePort did not disconnect: '
+          + JSON.stringify(await chrome.storage.local.get('bgNativePort')));
       });
       await check('module background started', async function () {
         for (var i = 0; i < 10; i++) {

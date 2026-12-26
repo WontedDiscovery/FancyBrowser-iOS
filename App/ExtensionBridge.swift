@@ -36,7 +36,7 @@ extension ExtensionManager {
 
         case "diag.contextError":
             let ctx = (message["ctx"] as? String) ?? "?"
-            let kind = (message["kind"] as? String) ?? "error"
+            let kind = (message["errorKind"] as? String) ?? "error"
             let text = (message["message"] as? String) ?? ""
             log("context \(kind)（\(extensionID) ctx=\(ctx)）："
                 + "\(text.prefix(300))")
@@ -54,6 +54,13 @@ extension ExtensionManager {
         case "diag.swStubFailed":
             log("serviceWorker stub 安裝失敗（\(extensionID)）："
                 + "navigator 不可寫，此 context 呼叫 register 仍會拋錯")
+            return ["ok": true]
+
+        case "diag.nativeHost":
+            // connectNative 連向桌面 host：iPhone 無此 host，
+            // polyfill 回形狀正確的 port 並非同步斷開，這裡只記錄
+            let host = (message["host"] as? String) ?? "?"
+            log("nativeMessaging 連向不可用 host（\(extensionID)）：\(host)")
             return ["ok": true]
 
         // MARK: sidePanel

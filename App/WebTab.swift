@@ -498,6 +498,10 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         DispatchQueue.main.async { [weak self] in
             self?.hasSiteBottomBar = false
         }
+        ExtensionManager.shared.pushWebNavigation(
+            event: "onBeforeNavigate", tab: self, url: webView.url)
+        ExtensionManager.shared.pushWebNavigation(
+            event: "onCommitted", tab: self, url: webView.url)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -514,12 +518,19 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
             }
             self.onPageFinished?(self)
         }
+        ExtensionManager.shared.pushWebNavigation(
+            event: "onDOMContentLoaded", tab: self, url: webView.url)
+        ExtensionManager.shared.pushWebNavigation(
+            event: "onCompleted", tab: self, url: webView.url)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let nsError = error as NSError
         // 取消載入（-999）與下載轉交不是錯誤，不提示
         guard nsError.code != NSURLErrorCancelled else { return }
+        ExtensionManager.shared.pushWebNavigation(
+            event: "onErrorOccurred", tab: self, url: webView.url,
+            error: error.localizedDescription)
         onToast?("載入失敗：\(error.localizedDescription)", "wifi.exclamationmark")
     }
 
@@ -529,6 +540,8 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = navigationAction.request.url,
            url.scheme == "http" || url.scheme == "https" {
+            ExtensionManager.shared.pushCreatedNavigationTarget(
+                sourceTab: self, url: url)
             onNewTabRequest?(url, isPrivate)
         }
         return nil

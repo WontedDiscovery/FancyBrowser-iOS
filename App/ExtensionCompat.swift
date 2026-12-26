@@ -10,7 +10,7 @@ enum ExtensionCompat {
     /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
     /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
     /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
-    static let compatVersion = 8
+    static let compatVersion = 9
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -260,13 +260,13 @@ enum ExtensionCompat {
           hasDocument: typeof document !== 'undefined',
           serviceWorker: typeof navigator !== 'undefined'
             ? typeof navigator.serviceWorker : 'no-navigator',
-          compatVersion: 8
+          compatVersion: 9
         }).catch(function () {});
         var reportError = function (kind, message) {
           bridge('diag.contextError', {
             ctx: (typeof location !== 'undefined'
               ? location.pathname : '?'),
-            kind: kind,
+            errorKind: kind,
             message: String(message || '').slice(0, 300)
           }).catch(function () {});
         };
@@ -876,6 +876,330 @@ enum ExtensionCompat {
           return dual(bridge('action.openPopup', {})
             .then(function () { return undefined; }), callback);
         };
+      }
+
+      // ---- connectNative / sendNativeMessage（非 bridge host）----
+      // iPhone 上沒有桌面 native messaging host。Chrome 行為是回傳
+      // 形狀正確的 port、稍後非同步 onDisconnect 並在 callback 期間
+      // 設 runtime.lastError；同步拋錯會打斷擴充功能初始化與其
+      // fallback 邏輯（2.0.12 實機：Muse panel 反覆連
+      // com.meta.muse.endo 並顯示「無法連結」）。不偽造已連上，
+      // 不偽造登入/配對成功；斷開原因老實寫進 lastError。
+      function unavailableNativePort(host) {
+        var messageListeners = [];
+        var disconnectListeners = [];
+        var disconnected = false;
+        var port = {
+          name: String(host || ''),
+          error: null,
+          onMessage: {
+            addListener: function (fn) { messageListeners.push(fn); },
+            removeListener: function (fn) {
+              var i = messageListeners.indexOf(fn);
+              if (i >= 0) messageListeners.splice(i, 1);
+            },
+            hasListener: function (fn) {
+              return messageListeners.indexOf(fn) >= 0;
+            },
+            hasListeners: function () { return messageListeners.length > 0; }
+          },
+          onDisconnect: {
+            addListener: function (fn) { disconnectListeners.push(fn); },
+            removeListener: function (fn) {
+              var i = disconnectListeners.indexOf(fn);
+              if (i >= 0) disconnectListeners.splice(i, 1);
+            },
+            hasListener: function (fn) {
+              return disconnectListeners.indexOf(fn) >= 0;
+            },
+            hasListeners: function () {
+              return disconnectListeners.length > 0;
+            }
+          },
+          postMessage: function () {
+            if (disconnected) {
+              throw new Error(
+                'Attempting to use a disconnected port object');
+            }
+          },
+          disconnect: function () { disconnected = true; }
+        };
+        setTimeout(function () {
+          if (disconnected) return;
+          disconnected = true;
+          var text = 'Specified native messaging host not found.';
+          port.error = { message: text };
+          try {
+            Object.defineProperty(chrome.runtime, 'lastError',
+              { value: { message: text }, configurable: true });
+          } catch (e) {}
+          disconnectListeners.slice().forEach(function (fn) {
+            try { fn(port); } catch (e) {}
+          });
+          try { delete chrome.runtime.lastError; } catch (e) {}
+        }, 300);
+        return port;
+      }
+      if (inExtensionContext && chrome.runtime) {
+        var origConnectNative = chrome.runtime.connectNative
+          ? chrome.runtime.connectNative.bind(chrome.runtime) : null;
+        chrome.runtime.connectNative = function (host) {
+          if (host === BRIDGE_ID && origConnectNative) {
+            return origConnectNative(host);
+          }
+          bridge('diag.nativeHost', { host: String(host || '') })
+            .catch(function () {});
+          return unavailableNativePort(host);
+        };
+        var origSendNative = chrome.runtime.sendNativeMessage
+          ? chrome.runtime.sendNativeMessage.bind(chrome.runtime) : null;
+        chrome.runtime.sendNativeMessage = function (host, message, callback) {
+          if (host === BRIDGE_ID && origSendNative) {
+            return origSendNative(host, message, callback);
+          }
+          bridge('diag.nativeHost', { host: String(host || '') })
+            .catch(function () {});
+          return dual(Promise.reject(new Error(
+            'Specified native messaging host not found.')), callback);
+        };
+      }
+
+      // ---- 防禦性補齊缺件（不拋錯打斷初始化）----
+      // WebKit 的 chrome.* 表面不完整：2.0.12 實機 Muse background
+      // 死在 chrome.webNavigation.onCreatedNavigationTarget
+      // undefined。原則：原生有的用原生；缺的事件補 registry
+      // （宿主經 bridge port 推播合成事件）；缺的方法回 Chrome
+      // 形狀錯誤或無害預設值，絕不假裝功能成功。
+      function ensureEvent(ns, name, eventName) {
+        if (!ns) return;
+        if (!ns[name] || typeof ns[name].addListener !== 'function') {
+          try { ns[name] = makeEvent(eventName || name); } catch (e) {}
+        }
+      }
+      function ensureEvents(ns, prefix, names) {
+        names.forEach(function (name) {
+          ensureEvent(ns, name, prefix + '.' + name);
+        });
+      }
+      function unsupported(name) {
+        return function () {
+          var callback = arguments[arguments.length - 1];
+          return dual(Promise.reject(new Error(
+            name + ' is not supported in Argon')),
+            typeof callback === 'function' ? callback : undefined);
+        };
+      }
+      function ensureMethod(ns, name, impl) {
+        if (ns && typeof ns[name] !== 'function') {
+          try { ns[name] = impl; } catch (e) {}
+        }
+      }
+      function ensureNamespace(name, impl) {
+        if (!chrome[name]) defineNamespace(name, impl);
+        return chrome[name];
+      }
+
+      if (inExtensionContext) {
+        // webNavigation：事件全補齊；宿主合成推播分頁導航事件
+        var webNav = ensureNamespace('webNavigation', {});
+        ensureEvents(webNav, 'webNavigation', [
+          'onBeforeNavigate', 'onCommitted', 'onDOMContentLoaded',
+          'onCompleted', 'onErrorOccurred', 'onCreatedNavigationTarget',
+          'onReferenceFragmentUpdated', 'onTabReplaced',
+          'onHistoryStateUpdated']);
+        ensureMethod(webNav, 'getAllFrames',
+          unsupported('webNavigation.getAllFrames'));
+        ensureMethod(webNav, 'getFrame',
+          unsupported('webNavigation.getFrame'));
+
+        // tabs / windows / runtime 事件
+        if (chrome.tabs) ensureEvents(chrome.tabs, 'tabs', [
+          'onCreated', 'onUpdated', 'onRemoved', 'onActivated',
+          'onMoved', 'onAttached', 'onDetached', 'onReplaced',
+          'onHighlighted', 'onZoomChanged']);
+        var win = ensureNamespace('windows', {
+          WINDOW_ID_NONE: -2, WINDOW_ID_CURRENT: -1
+        });
+        ensureEvents(win, 'windows', [
+          'onCreated', 'onRemoved', 'onFocusChanged', 'onBoundsChanged']);
+        var fakeWindow = { id: 1, focused: true, type: 'normal',
+          state: 'normal', incognito: false, alwaysOnTop: false };
+        ['getCurrent', 'getLastFocused', 'get'].forEach(function (name) {
+          ensureMethod(win, name, function () {
+            var callback = arguments[arguments.length - 1];
+            return dual(Promise.resolve(
+              Object.assign({}, fakeWindow)),
+              typeof callback === 'function' ? callback : undefined);
+          });
+        });
+        ensureMethod(win, 'getAll', function () {
+          var callback = arguments[arguments.length - 1];
+          return dual(Promise.resolve([Object.assign({}, fakeWindow)]),
+            typeof callback === 'function' ? callback : undefined);
+        });
+        ['create', 'update', 'remove'].forEach(function (name) {
+          ensureMethod(win, name, unsupported('windows.' + name));
+        });
+        ensureEvents(chrome.runtime, 'runtime', [
+          'onInstalled', 'onStartup', 'onSuspend', 'onSuspendCanceled',
+          'onUpdateAvailable', 'onBrowserUpdateAvailable',
+          'onRestartRequired', 'onConnect', 'onConnectExternal',
+          'onMessage', 'onMessageExternal']);
+        ensureMethod(chrome.runtime, 'getContexts',
+          unsupported('runtime.getContexts'));
+        ensureMethod(chrome.runtime, 'openOptionsPage',
+          unsupported('runtime.openOptionsPage'));
+        ensureMethod(chrome.runtime, 'reload', function () {});
+        ensureMethod(chrome.runtime, 'requestUpdateCheck', function () {
+          var callback = arguments[arguments.length - 1];
+          return dual(Promise.resolve({ status: 'no_update' }),
+            typeof callback === 'function' ? callback : undefined);
+        });
+        ensureMethod(chrome.runtime, 'setUninstallURL', function () {
+          var callback = arguments[arguments.length - 1];
+          return dual(Promise.resolve(undefined),
+            typeof callback === 'function' ? callback : undefined);
+        });
+
+        // alarms / storage / scripting / declarativeNetRequest
+        var alarms = ensureNamespace('alarms', {});
+        ensureEvent(alarms, 'onAlarm', 'alarms.onAlarm');
+        ['create', 'get', 'getAll', 'clear', 'clearAll']
+          .forEach(function (name) {
+            ensureMethod(alarms, name, unsupported('alarms.' + name));
+          });
+        if (chrome.storage) {
+          ensureEvent(chrome.storage, 'onChanged', 'storage.onChanged');
+          ['local', 'sync', 'managed', 'session'].forEach(function (area) {
+            if (chrome.storage[area]) {
+              ensureEvent(chrome.storage[area], 'onChanged',
+                'storage.' + area + '.onChanged');
+            }
+          });
+        }
+        var scripting = ensureNamespace('scripting', {});
+        ['executeScript', 'insertCSS', 'removeCSS',
+         'registerContentScripts', 'getRegisteredContentScripts',
+         'unregisterContentScripts', 'updateContentScripts']
+          .forEach(function (name) {
+            ensureMethod(scripting, name,
+              unsupported('scripting.' + name));
+          });
+        var dnr = ensureNamespace('declarativeNetRequest', {});
+        ensureEvent(dnr, 'onRuleMatchedDebug',
+          'declarativeNetRequest.onRuleMatchedDebug');
+        ['getDynamicRules', 'getSessionRules', 'getEnabledRulesets']
+          .forEach(function (name) {
+            ensureMethod(dnr, name, function () {
+              var callback = arguments[arguments.length - 1];
+              return dual(Promise.resolve([]),
+                typeof callback === 'function' ? callback : undefined);
+            });
+          });
+        ['updateDynamicRules', 'updateSessionRules',
+         'updateEnabledRulesets', 'setExtensionActionOptions',
+         'getAvailableStaticRuleCount', 'getMatchedRules',
+         'testMatchOutcome'].forEach(function (name) {
+            ensureMethod(dnr, name,
+              unsupported('declarativeNetRequest.' + name));
+          });
+
+        // contextMenus / action / commands
+        if (chrome.contextMenus) {
+          ensureEvent(chrome.contextMenus, 'onClicked',
+            'contextMenus.onClicked');
+        }
+        var action = ensureNamespace('action', {});
+        ensureEvent(action, 'onClicked', 'action.onClicked');
+        ['setIcon', 'setBadgeText', 'setBadgeBackgroundColor',
+         'setBadgeTextColor', 'setTitle', 'setPopup', 'enable',
+         'disable'].forEach(function (name) {
+            ensureMethod(action, name, function () {
+              var callback = arguments[arguments.length - 1];
+              return dual(Promise.resolve(undefined),
+                typeof callback === 'function' ? callback : undefined);
+            });
+          });
+        ensureMethod(action, 'getBadgeText', function () {
+          var callback = arguments[arguments.length - 1];
+          return dual(Promise.resolve(''),
+            typeof callback === 'function' ? callback : undefined);
+        });
+        ensureMethod(action, 'isEnabled', function () {
+          var callback = arguments[arguments.length - 1];
+          return dual(Promise.resolve(true),
+            typeof callback === 'function' ? callback : undefined);
+        });
+        if (!chrome.browserAction) {
+          try { chrome.browserAction = action; } catch (e) {}
+        }
+        var commands = ensureNamespace('commands', {});
+        ensureEvent(commands, 'onCommand', 'commands.onCommand');
+        ensureMethod(commands, 'getAll', function () {
+          var callback = arguments[arguments.length - 1];
+          return dual(Promise.resolve([]),
+            typeof callback === 'function' ? callback : undefined);
+        });
+
+        // 其他常見命名空間：事件 registry＋誠實錯誤方法
+        var generic = {
+          cookies: { events: ['onChanged'],
+            methods: ['get', 'getAll', 'set', 'remove',
+                      'getAllCookieStores'] },
+          downloads: { events: ['onCreated', 'onChanged',
+                                 'onDeterminingFilename', 'onErased'],
+            methods: ['download', 'search', 'pause', 'resume',
+                      'cancel', 'erase', 'open', 'show'] },
+          history: { events: ['onVisited', 'onVisitRemoved'],
+            methods: ['search', 'getVisits', 'addUrl', 'deleteUrl',
+                      'deleteRange', 'deleteAll'] },
+          bookmarks: { events: ['onCreated', 'onRemoved', 'onChanged',
+                                 'onMoved', 'onChildrenReordered',
+                                 'onImportBegan', 'onImportEnded'],
+            methods: ['get', 'getChildren', 'getRecent', 'getTree',
+                      'getSubTree', 'search', 'create', 'move',
+                      'update', 'remove', 'removeTree'] },
+          sessions: { events: ['onChanged'],
+            methods: ['getRecentlyClosed', 'getDevices', 'restore'] },
+          idle: { events: ['onStateChanged'], methods: [] },
+          webRequest: { events: ['onBeforeRequest', 'onBeforeSendHeaders',
+                                 'onSendHeaders', 'onHeadersReceived',
+                                 'onAuthRequired', 'onResponseStarted',
+                                 'onBeforeRedirect', 'onCompleted',
+                                 'onErrorOccurred'],
+            methods: ['handlerBehaviorChanged'] },
+          search: { events: [], methods: ['query'] },
+          topSites: { events: [], methods: ['get'] }
+        };
+        Object.keys(generic).forEach(function (name) {
+          var ns = ensureNamespace(name, {});
+          ensureEvents(ns, name, generic[name].events);
+          generic[name].methods.forEach(function (method) {
+            ensureMethod(ns, method, unsupported(name + '.' + method));
+          });
+        });
+        if (chrome.idle) {
+          ensureMethod(chrome.idle, 'queryState', function () {
+            var callback = arguments[arguments.length - 1];
+            return dual(Promise.resolve('active'),
+              typeof callback === 'function' ? callback : undefined);
+          });
+          ensureMethod(chrome.idle, 'setDetectionInterval', function () {});
+        }
+        if (!chrome.i18n) {
+          defineNamespace('i18n', {
+            getMessage: function () { return ''; },
+            getUILanguage: function () {
+              return (typeof navigator !== 'undefined'
+                && navigator.language) || 'en';
+            },
+            getAcceptLanguages: function (callback) {
+              return dual(Promise.resolve(
+                [chrome.i18n.getUILanguage()]), callback);
+            },
+            detectLanguage: unsupported('i18n.detectLanguage')
+          });
+        }
       }
     })();
     """#

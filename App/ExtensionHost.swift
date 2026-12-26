@@ -578,6 +578,49 @@ final class ExtensionManager: NSObject, ObservableObject {
         }
     }
 
+    /// 合成 chrome.webNavigation 事件推給有該權限的已啟用擴充功能。
+    /// polyfill 只在原生事件缺席時才用 registry 接這條推播，
+    /// 原生事件存在時 listener 掛在原生上、不會重複觸發。
+    /// 私密分頁不送（擴充功能本來就不在私密分頁執行）。
+    func pushWebNavigation(event: String, tab: BrowserTab, url: URL?,
+                           error: String? = nil) {
+        guard !tab.isPrivate else { return }
+        let details: [String: Any] = [
+            "tabId": tabIndex(of: tab),
+            "url": url?.absoluteString ?? "",
+            "frameId": 0,
+            "parentFrameId": -1,
+            "processId": 0,
+            "timeStamp": Date().timeIntervalSince1970 * 1000,
+            "transitionType": "link",
+            "transitionQualifiers": [String](),
+            "error": error ?? ""
+        ]
+        for record in records where record.enabled
+            && record.requestedPermissions.contains("webNavigation") {
+            pushEvent(extensionID: record.id,
+                      event: "webNavigation.\(event)", args: [details])
+        }
+    }
+
+    func pushCreatedNavigationTarget(sourceTab: BrowserTab, url: URL?) {
+        guard !sourceTab.isPrivate else { return }
+        let details: [String: Any] = [
+            "sourceTabId": tabIndex(of: sourceTab),
+            "sourceProcessId": 0,
+            "sourceFrameId": 0,
+            "url": url?.absoluteString ?? "",
+            "tabId": -1,
+            "timeStamp": Date().timeIntervalSince1970 * 1000
+        ]
+        for record in records where record.enabled
+            && record.requestedPermissions.contains("webNavigation") {
+            pushEvent(extensionID: record.id,
+                      event: "webNavigation.onCreatedNavigationTarget",
+                      args: [details])
+        }
+    }
+
     // MARK: 權限詢問佇列
 
     func enqueuePrompt(_ prompt: ExtensionPermissionPrompt) {
