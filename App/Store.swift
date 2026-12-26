@@ -305,16 +305,25 @@ final class BrowserStore: ObservableObject {
             showToast("已關閉分頁", icon: "xmark.circle", undoClose: true)
         }
         let wasSelected = tab.id == selectedID
-        ExtensionManager.shared.tabClosed(tab)
-        tabs.remove(at: index)
-        if tabs.isEmpty {
+        if tabs.count == 1 {
+            // 關閉唯一分頁：先建新起始頁分頁並原子替換，tabs 永遠
+            // 不可短暫變空——@Published 一發布，SwiftUI 重渲染讀
+            // selectedTab（tabs[0]）會直接閃退（2.0.10 實機錄影：
+            // 總覽滑關唯一分頁後 App 退出回主畫面）。
             let fresh = BrowserTab(isPrivate: false)
-            wire(fresh)
             tabs = [fresh]
             selectedID = fresh.id
-        } else if wasSelected {
-            let next = tabs[min(index, tabs.count - 1)]
-            selectedID = next.id
+            wire(fresh)
+            ExtensionManager.shared.tabClosed(tab)
+            ExtensionManager.shared.tabActivated(fresh, previous: nil)
+        } else {
+            ExtensionManager.shared.tabClosed(tab)
+            tabs.remove(at: index)
+            if wasSelected {
+                let next = tabs[min(index, tabs.count - 1)]
+                selectedID = next.id
+                ExtensionManager.shared.tabActivated(next, previous: nil)
+            }
         }
         barMini = false
     }

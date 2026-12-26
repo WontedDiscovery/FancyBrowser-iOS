@@ -300,6 +300,25 @@ enum ExtensionPackage {
             patchLevel: patchLevel)
     }
 
+    /// 相容層版本戳記：patched 副本裡的 polyfill 是哪一版
+    static func compatStamp(for record: InstalledExtension) -> Int? {
+        let url = patchedURL(for: record)
+            .appendingPathComponent("__argon_compat_version.txt")
+        guard let text = try? String(contentsOf: url, encoding: .utf8)
+        else { return nil }
+        return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// Argon 升級後相容層有新版時，載入前自動重 patch 已安裝的
+    /// 擴充功能（不必使用者移除重裝）。回傳是否真的重 patch 了。
+    @discardableResult
+    static func refreshCompatIfNeeded(_ record: InstalledExtension) throws -> Bool {
+        guard compatStamp(for: record) != ExtensionCompat.compatVersion
+        else { return false }
+        try repatch(record, level: record.patchLevel)
+        return true
+    }
+
     /// 只重做 patch（載入失敗降級時用，不需重新匯入）
     static func repatch(_ record: InstalledExtension, level: Int) throws {
         let folder = folderURL(for: record)
@@ -439,6 +458,11 @@ enum ExtensionPackage {
                 try? Data(html.utf8).write(to: url, options: .atomic)
             }
         }
+
+        // 5.5 相容層版本戳記（載入時比對，舊了自動重 patch）
+        try? Data(String(ExtensionCompat.compatVersion).utf8).write(
+            to: patchedRoot.appendingPathComponent(
+                "__argon_compat_version.txt"), options: .atomic)
 
         // 6. 寫回 patched manifest
         let data = try JSONSerialization.data(withJSONObject: manifest,

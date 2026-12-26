@@ -25,6 +25,8 @@ final class ExtensionManager: NSObject, ObservableObject {
     @Published var debuggerAttached: [String: Set<UUID>] = [:]
     /// panel 載入狀態（extension ID -> 狀態文字），抽屜顯示載入/失敗
     @Published var panelStates: [String: PanelLoadState] = [:]
+    /// background 狀態（extension ID -> 狀態文字），診斷用
+    @Published var backgroundStates: [String: String] = [:]
 
     enum PanelLoadState: Equatable {
         case loading
@@ -178,6 +180,12 @@ final class ExtensionManager: NSObject, ObservableObject {
                 forKey: Self.loadMarkerKey(record.id))
         }
         do {
+            // Argon 升級後相容層有新版：先重 patch 已安裝副本，
+            // 否則 background 仍跑安裝當下的舊 polyfill（2.0.10 實機
+            // 證據：panel stub 已注入，background 仍拋 serviceWorker 錯）
+            if try ExtensionPackage.refreshCompatIfNeeded(record) {
+                log("「\(record.name)」相容層已更新至 v\(ExtensionCompat.compatVersion)，已自動重 patch")
+            }
             try await loadOnce(record)
             loadStates[record.id] = "已載入"
             log("已載入擴充功能「\(record.name)」\(record.version)")
@@ -236,13 +244,20 @@ final class ExtensionManager: NSObject, ObservableObject {
             // 獨立 Task await，不取消 ObjC async 橋接，結果寫診斷。
             let name = record.name
             let extID = record.id
+            backgroundStates[record.id] = "載入中"
             Task { @MainActor in
                 do {
                     try await context.loadBackgroundContent()
+                    self.backgroundStates[extID] = "已就緒"
                     self.log("「\(name)」background 已就緒")
                     NSLog("[ext] background ready %@", extID)
                 } catch {
+                    self.backgroundStates[extID] =
+                        "載入未完成：\(error.localizedDescription)"
                     self.log("「\(name)」background 載入未完成：\(error.localizedDescription)")
+                }
+                for error in context.errors {
+                    self.log("「\(name)」context 錯誤（background 後）：\(error.localizedDescription)")
                 }
             }
         }
@@ -377,8 +392,11 @@ final class ExtensionManager: NSObject, ObservableObject {
                context.webExtension.hasBackgroundContent {
                 do {
                     try await context.loadBackgroundContent()
+                    backgroundStates[extensionID] = "已就緒"
                     log("「\(record.name)」background 已就緒（panel）")
                 } catch {
+                    backgroundStates[extensionID] =
+                        "喚醒未完成：\(error.localizedDescription)"
                     log("「\(record.name)」background 喚醒未完成："
                         + error.localizedDescription)
                 }
@@ -615,6 +633,40 @@ extension ExtensionManager: WKNavigationDelegate, WKScriptMessageHandler {
                 self?.log("panel 探針：\(text)")
             } else if let error {
                 self?.log("panel 探針失敗：\(error.localizedDescription)")
+            }
+        }
+        // render 看門狗：shell 載入完成卻遲遲不 render（root 空、
+        // 無 iframe）時顯示可見失敗，不要無限載入提示（2.0.10
+        // 實機：rootChildren=0、iframes=[]、一直停在載入提示）。
+        for delay in [4.0, 9.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                [weak self, weak webView] in
+                guard let self, let webView,
+                      self.panelStates[id] == .finished,
+                      self.panelExtensionID == id else { return }
+                webView.evaluateJavaScript(probe) { result, _ in
+                    guard let text = result as? String,
+                          let data = text.data(using: .utf8),
+                          let dict = (try? JSONSerialization
+                            .jsonObject(with: data)) as? [String: Any]
+                    else { return }
+                    self.log("panel 探針（\(Int(delay))s）：\(text)")
+                    let rootChildren = dict["rootChildren"] as? Int ?? -1
+                    let bodyChildren = dict["bodyChildren"] as? Int ?? -1
+                    let iframes = dict["iframes"] as? [Any] ?? []
+                    let emptyShell = (rootChildren == 0)
+                        || (bodyChildren <= 1 && iframes.isEmpty)
+                    if delay >= 9.0, emptyShell, iframes.isEmpty,
+                       self.panelStates[id] == .finished {
+                        let bg = self.backgroundStates[id] ?? "未知"
+                        self.panelStates[id] = .failed(
+                            "面板已載入但內容未出現（background：\(bg)）。"
+                            + "請重新載入；仍失敗請複製診斷文字回報。")
+                        self.log("panel render 逾時：rootChildren="
+                                 + "\(rootChildren) bodyChildren=\(bodyChildren)"
+                                 + " iframes=0 background=\(bg)")
+                    }
+                }
             }
         }
     }

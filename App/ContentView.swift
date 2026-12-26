@@ -676,7 +676,20 @@ struct ContentView: View {
 
     private func handleLaunchArguments() {
         let args = ProcessInfo.processInfo.arguments
-        if args.contains("-tabsclose") {
+        if args.contains("-closelasttab") {
+            // 關閉唯一分頁探針：總覽中滑關最後一個分頁的路徑，
+            // 關完應回到全新起始頁且 App 存活（2.0.10 實機閃退）。
+            store.selectedTab.load(URL(string: "https://example.com")!)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+                store.showOverview = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.2) {
+                withTransaction(Transaction(animation: nil)) {
+                    store.closeTab(store.selectedTab)
+                    store.showOverview = false
+                }
+            }
+        } else if args.contains("-tabsclose") {
             store.selectedTab.load(URL(string: "https://example.com")!)
             _ = store.newTab(isPrivate: false, url: URL(string: "https://www.apple.com/tw/")!, zoom: false)
             store.selectedID = store.tabs[0].id

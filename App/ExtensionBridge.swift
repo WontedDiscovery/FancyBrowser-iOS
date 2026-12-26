@@ -23,6 +23,11 @@ extension ExtensionManager {
             log("serviceWorker.register stub 被呼叫（\(extensionID)）：\(script.prefix(120))")
             return ["ok": true]
 
+        case "diag.swStubFailed":
+            log("serviceWorker stub 安裝失敗（\(extensionID)）："
+                + "navigator 不可寫，此 context 呼叫 register 仍會拋錯")
+            return ["ok": true]
+
         // MARK: sidePanel
         case "sidePanel.open":
             openPanel(extensionID: extensionID)

@@ -423,6 +423,14 @@ enum ExtensionFixture {
         assert(ready, 'no ready registration');
         return 'scope=' + reg.scope;
       });
+      await check('background started (bgReadyAt)', async function () {
+        for (var i = 0; i < 10; i++) {
+          var items = await chrome.storage.local.get('bgReadyAt');
+          if (items && items.bgReadyAt) return 'bgReadyAt=' + items.bgReadyAt;
+          await new Promise(function (r) { setTimeout(r, 500); });
+        }
+        throw new Error('bgReadyAt missing: background did not start');
+      });
       await check('runtime.sendMessage background', async function () {
         var reply = await chrome.runtime.sendMessage({ ping: 'hi' });
         assert(reply && reply.echo === 'hi', JSON.stringify(reply));

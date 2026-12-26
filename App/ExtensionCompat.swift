@@ -6,6 +6,11 @@ import Foundation
 /// 橋（sendNativeMessage / connectNative）與 Argon 宿主溝通。
 /// 不支援的命令回 Chrome 形狀的錯誤，絕不假成功。
 enum ExtensionCompat {
+    /// 相容層版本。已安裝擴充功能的 patched 副本是安裝當下寫死的，
+    /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
+    /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
+    /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
+    static let compatVersion = 3
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -243,8 +248,11 @@ enum ExtensionCompat {
       // panel, popup, options), never in content scripts, matching
       // Chrome's surface for feature detection.
       var inExtensionContext =
-        /^(chrome|webkit)-extension:$/.test(location.protocol)
-        || typeof importScripts === 'function';
+        (typeof location !== 'undefined'
+          && /^(chrome|webkit)-extension:$/.test(location.protocol))
+        || typeof importScripts === 'function'
+        || (typeof ServiceWorkerGlobalScope !== 'undefined'
+            && self instanceof ServiceWorkerGlobalScope);
 
       // navigator.serviceWorker stub（extension page 限定）：
       // WebKit extension page 沒有 navigator.serviceWorker，
@@ -309,6 +317,9 @@ enum ExtensionCompat {
               { value: sw, configurable: true });
           } catch (e) {
             try { navigator.serviceWorker = sw; } catch (_) {}
+          }
+          if (!navigator.serviceWorker) {
+            bridge('diag.swStubFailed', {}).catch(function () {});
           }
         })();
       }

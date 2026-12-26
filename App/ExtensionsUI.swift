@@ -496,7 +496,10 @@ struct ExtensionDiagnosticsView: View {
                          + "patch=\(record.patchLevel)")
             lines.append("  權限: \(record.requestedPermissions.joined(separator: ","))")
             lines.append("  host: \(record.hostPermissions.joined(separator: ","))")
-            lines.append("  相容層: \(record.compatPermissions.joined(separator: ","))")
+            lines.append("  相容層: \(record.compatPermissions.joined(separator: ","))"
+                         + " compatVersion=\(ExtensionPackage.compatStamp(for: record).map(String.init) ?? "無戳記")"
+                         + "/\(ExtensionCompat.compatVersion)")
+            lines.append("  background 狀態: \(manager.backgroundStates[record.id] ?? "尚未載入")")
             lines.append("  panel=\(record.panelPath ?? "無") "
                          + "popup=\(record.popupPath ?? "無") "
                          + "options=\(record.optionsPath ?? "無")")
