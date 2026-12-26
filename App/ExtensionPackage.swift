@@ -390,21 +390,26 @@ enum ExtensionPackage {
         // 3. background：service worker 包一層先載入 polyfill
         if var background = manifest["background"] as? [String: Any] {
             if let sw = background["service_worker"] as? String {
-                let wrapperName = "__argon_sw.js"
                 let isModule = (background["type"] as? String) == "module"
-                // 相對路徑：WebKit service worker 對絕對路徑
-                // importScripts('/...') 可能解析失敗並在 background
-                // 本體執行前就拋錯（fixture bgReadyAt 缺失證據）。
                 let swPath = sw.hasPrefix("/") ? String(sw.dropFirst()) : sw
-                let wrapper: String
                 if isModule {
-                    wrapper = "import './\(compatFile)';\nimport './\(swPath)';\n"
+                    let wrapperName = "__argon_sw.js"
+                    let wrapper = "import './\(compatFile)';\nimport './\(swPath)';\n"
+                    try Data(wrapper.utf8).write(
+                        to: patchedRoot.appendingPathComponent(wrapperName),
+                        options: .atomic)
+                    background["service_worker"] = wrapperName
                 } else {
-                    wrapper = "importScripts('\(compatFile)');\nimportScripts('\(swPath)');\n"
+                    // 非 module 的 MV3 service worker 改走 WebKit 的
+                    // background scripts（document/event page 環境）：
+                    // service_worker wrapper 在 WebKit 下 background
+                    // 始終未啟動（fixture bgReadyAt 缺失、connect 斷開，
+                    // 絕對/相對 importScripts 都試過）。scripts 順序
+                    // 保證 polyfill 先於 background 本體。
+                    background.removeValue(forKey: "service_worker")
+                    background["scripts"] = [compatFile, swPath]
+                    background["persistent"] = false
                 }
-                try Data(wrapper.utf8).write(
-                    to: patchedRoot.appendingPathComponent(wrapperName), options: .atomic)
-                background["service_worker"] = wrapperName
                 manifest["background"] = background
             } else if var scripts = background["scripts"] as? [String] {
                 if !scripts.contains(compatFile) {
