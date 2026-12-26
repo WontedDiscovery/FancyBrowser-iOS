@@ -10,7 +10,7 @@ enum ExtensionCompat {
     /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
     /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
     /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
-    static let compatVersion = 19
+    static let compatVersion = 20
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -239,6 +239,28 @@ enum ExtensionCompat {
       // 原生 API 行為不變。安裝後探針驗證，Proxy invariant
       // 若不允許就還原原生 chrome 走舊路徑。
       (function installChromeProxy() {
+        // 只在 background context 安裝 Proxy：panel/popup/options
+        // 換掉全域 chrome 會讓 runtime.sendMessage/connect 路由
+        // 失效（fixture 實證 reply=undefined、port disconnected）。
+        // webNavigation 缺件拋錯發生在 background（2.0.12 實機），
+        // panel 保持原生 chrome 不動。
+        try {
+          var pathname = (typeof location !== 'undefined'
+            && location.pathname) || '';
+          var manifest = (typeof __argonOriginalManifest !== 'undefined')
+            ? __argonOriginalManifest : {};
+          var pagePaths = [
+            manifest.side_panel && manifest.side_panel.default_path,
+            manifest.action && manifest.action.default_popup,
+            manifest.browser_action
+              && manifest.browser_action.default_popup,
+            manifest.options_page,
+            manifest.options_ui && manifest.options_ui.page
+          ].filter(Boolean).map(function (path) {
+            return '/' + String(path).replace(/^\//, '');
+          });
+          if (pagePaths.indexOf(pathname) >= 0) return;
+        } catch (e) {}
         var nativeChrome = chrome;
         var namespaceProxies = {};
         // WebKit host 物件每次存取 chrome.runtime/webNavigation
@@ -441,7 +463,7 @@ enum ExtensionCompat {
           hasDocument: typeof document !== 'undefined',
           serviceWorker: typeof navigator !== 'undefined'
             ? typeof navigator.serviceWorker : 'no-navigator',
-          compatVersion: 19
+          compatVersion: 20
         }).catch(function () {});
         var reportError = function (kind, message) {
           bridge('diag.contextError', {
