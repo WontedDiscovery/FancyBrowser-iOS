@@ -145,11 +145,7 @@ jobs:
         if: env.VERIFY == 'true'
         run: |
           set -euo pipefail
-          NOTES=$(printf '%s
-
-%s
-
-%s' 'Argon 2.0.11 — 修復已安裝擴充功能升級後 background 仍用舊相容層：相容層版本戳記＋載入前自動重 patch（不必移除重裝；2.0.10 實機證據：2.0.9 安裝的 Muse panel 探針正常，但 background 仍拋 navigator.serviceWorker.register 錯誤、shell 不 render）；panel render 看門狗（載入完成但內容未出現時顯示可見失敗＋重新載入，不再無限載入提示）；診斷補 background 狀態與相容層版本；fixture 自檢新增 background 啟動證明。擴充功能宿主其餘功能同 2.0.10。' '⚠️ 原型版：第三方擴充功能的登入/配對與完整 agent 相容性仍待實機驗證（例如 Muse from Meta panel 內嵌頁面是否接受 Argon 的 extension origin，需安裝後實測並回傳診斷）。Argon 不內建任何第三方擴充功能，請自行匯入或以 ID 安裝。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
+          NOTES=$(printf '%s\n\n%s\n\n%s' 'Argon 2.0.11 — 修復已安裝擴充功能升級後 background 仍用舊相容層：相容層版本戳記＋載入前自動重 patch（不必移除重裝）；panel render 看門狗（內容未出現時顯示可見失敗＋重新載入）；診斷補 background 狀態與相容層版本；關閉唯一分頁閃退修復；fixture 自檢新增 background 啟動證明。擴充功能宿主其餘功能同 2.0.10。' '⚠️ 原型版：第三方擴充功能的登入/配對與完整 agent 相容性仍待實機驗證（例如 Muse from Meta panel 內嵌頁面是否接受 Argon 的 extension origin，需安裝後實測並回傳診斷）。Argon 不內建任何第三方擴充功能，請自行匯入或以 ID 安裝。' '⚠️ unsigned IPA，需 AltStore / SideStore 側載簽名，iOS 26 以上。')
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" build/FancyBrowser-unsigned.ipa --clobber
             gh release edit "$RELEASE_TAG" --notes "$NOTES"
