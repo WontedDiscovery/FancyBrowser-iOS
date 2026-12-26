@@ -309,6 +309,29 @@ enum ExtensionPackage {
         return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    /// 原始 manifest 的 background 宣告型態（診斷用）：
+    /// module service worker / service worker / scripts / page
+    static func backgroundDescription(for record: InstalledExtension) -> String {
+        let url = folderURL(for: record)
+            .appendingPathComponent("original-manifest.json")
+        guard let data = try? Data(contentsOf: url),
+              let manifest = (try? JSONSerialization
+                .jsonObject(with: data)) as? [String: Any],
+              let background = manifest["background"] as? [String: Any]
+        else { return "無 background 宣告" }
+        if let sw = background["service_worker"] as? String {
+            let type = background["type"] as? String ?? "classic"
+            return "service_worker=\(sw) type=\(type)"
+        }
+        if let scripts = background["scripts"] as? [String] {
+            return "scripts=\(scripts.joined(separator: ","))"
+        }
+        if let page = background["page"] as? String {
+            return "page=\(page)"
+        }
+        return "background=\(background.keys.sorted().joined(separator: ","))"
+    }
+
     /// Argon 升級後相容層有新版時，載入前自動重 patch 已安裝的
     /// 擴充功能（不必使用者移除重裝）。回傳是否真的重 patch 了。
     @discardableResult
@@ -387,14 +410,22 @@ enum ExtensionPackage {
             manifest = manifest.filter { whitelist.contains($0.key) }
         }
 
-        // 3. background：service worker 包一層先載入 polyfill
+        // 3. background：boot shim + polyfill 先於 background 本體
         if var background = manifest["background"] as? [String: Any] {
             if let sw = background["service_worker"] as? String {
                 let isModule = (background["type"] as? String) == "module"
                 let swPath = sw.hasPrefix("/") ? String(sw.dropFirst()) : sw
+                let swDir = (swPath as NSString).deletingLastPathComponent
+                let bootFile = "__argon_bg_boot.js"
+                try Data(ExtensionCompat.backgroundBootJS(
+                    directory: swDir).utf8).write(
+                    to: patchedRoot.appendingPathComponent(bootFile),
+                    options: .atomic)
                 if isModule {
                     let wrapperName = "__argon_sw.js"
-                    let wrapper = "import './\(compatFile)';\nimport './\(swPath)';\n"
+                    let wrapper = "import './\(bootFile)';\n"
+                        + "import './\(compatFile)';\n"
+                        + "import './\(swPath)';\n"
                     try Data(wrapper.utf8).write(
                         to: patchedRoot.appendingPathComponent(wrapperName),
                         options: .atomic)
@@ -407,13 +438,22 @@ enum ExtensionPackage {
                     // 絕對/相對 importScripts 都試過）。scripts 順序
                     // 保證 polyfill 先於 background 本體。
                     background.removeValue(forKey: "service_worker")
-                    background["scripts"] = [compatFile, swPath]
+                    background["scripts"] = [bootFile, compatFile, swPath]
                     background["persistent"] = false
                 }
                 manifest["background"] = background
             } else if var scripts = background["scripts"] as? [String] {
                 if !scripts.contains(compatFile) {
-                    scripts.insert(compatFile, at: 0)
+                    let bootFile = "__argon_bg_boot.js"
+                    let firstDir = scripts.first.map {
+                        ($0 as NSString).deletingLastPathComponent
+                    } ?? ""
+                    try? Data(ExtensionCompat.backgroundBootJS(
+                        directory: firstDir).utf8).write(
+                        to: patchedRoot.appendingPathComponent(bootFile),
+                        options: .atomic)
+                    scripts.insert(contentsOf: [bootFile, compatFile],
+                                   at: 0)
                     background["scripts"] = scripts
                     manifest["background"] = background
                 }

@@ -45,9 +45,73 @@ enum ExtensionFixture {
     }
 
     /// 經完整 zip 解析路徑安裝（stored + 一個 deflate entry 驗證 inflate）
+    static let moduleName = "Argon 測試擴充功能（module）"
+
+    /// module 型 background fixture：證明 module service worker
+    /// 路徑（boot+compat wrapper import、chunk import、background
+    /// 呼叫 serviceWorker.register）能在 WebKit 啟動。
+    private static var moduleFiles: [String: Data] {
+        let manifest: [String: Any] = [
+            "manifest_version": 3,
+            "name": moduleName,
+            "version": "1.0.0",
+            "description": "Argon module background self-test fixture",
+            "permissions": ["storage"],
+            "background": ["service_worker": "bg/main.js",
+                           "type": "module"]
+        ]
+        let manifestData = try! JSONSerialization.data(
+            withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+        return [
+            "manifest.json": manifestData,
+            "bg/main.js": Data(moduleBackgroundJS.utf8),
+            "bg/chunk.js": Data(
+                "export const chunkValue = 'chunk-ok';\n".utf8)
+        ]
+    }
+
+    private static let moduleBackgroundJS = """
+    import { chunkValue } from './chunk.js';
+    function report(text) {
+      try {
+        chrome.runtime.sendNativeMessage(
+          'com.wonteddiscovery.argon.bridge',
+          { kind: 'diag.moduleFixture', report: text },
+          function () { void chrome.runtime.lastError; });
+      } catch (e) {}
+    }
+    try {
+      navigator.serviceWorker.register('/sw.js').then(function (reg) {
+        report('ok chunk=' + chunkValue + ' scope=' + reg.scope);
+      }).catch(function (e) {
+        report('reject chunk=' + chunkValue + ' '
+          + (e && e.message || e));
+      });
+    } catch (e) {
+      report('throw chunk=' + chunkValue + ' ' + (e && e.message || e));
+    }
+    chrome.runtime.onMessage.addListener(function (msg, sender, reply) {
+      if (msg && msg.ping) { reply({ echo: msg.ping }); return true; }
+    });
+    """
+
     @MainActor
     static func installIfNeeded() {
         let manager = ExtensionManager.shared
+        if !manager.records.contains(where: { $0.name == moduleName }) {
+            do {
+                let zip = makeZip(files: moduleFiles,
+                                  deflateEntry: "bg/main.js")
+                let prepared = try ExtensionPackage.prepare(
+                    data: zip,
+                    sourceDescription: "內建測試 fixture（module 探針）")
+                _ = try manager.install(prepared)
+                manager.log("module fixture 已安裝")
+            } catch {
+                manager.log("module fixture 安裝失敗："
+                            + error.localizedDescription)
+            }
+        }
         if manager.records.contains(where: { $0.name == name }) {
             if let record = manager.records.first(where: { $0.name == name }),
                !record.enabled {
@@ -164,6 +228,23 @@ enum ExtensionFixture {
     // MARK: fixture 內容
 
     private static let backgroundJS = """
+    // background 啟動即呼叫 navigator.serviceWorker.register
+    // （比照真實擴充功能；stub 必須涵蓋 background context，
+    // 否則這行拋 TypeError、background 啟動即死）
+    try {
+      navigator.serviceWorker.register('/sw.js').then(function (reg) {
+        chrome.storage.local.set({
+          bgSwRegister: 'ok scope=' + reg.scope });
+      }).catch(function (e) {
+        chrome.storage.local.set({
+          bgSwRegister: 'reject ' + (e && e.message || e) });
+      });
+    } catch (e) {
+      try {
+        chrome.storage.local.set({
+          bgSwRegister: 'throw ' + (e && e.message || e) });
+      } catch (_) {}
+    }
     // onConnect 先註冊：SW 重啟時 contextMenus.create 重複 id
     // 可能同步拋錯，排在後面會讓 port listener 永遠掛不上。
     chrome.runtime.onConnect.addListener(function (port) {
@@ -454,6 +535,37 @@ enum ExtensionFixture {
         });
         assert(reply && reply.echo === 'hello', JSON.stringify(reply));
         return 'echo=hello';
+      });
+      await check('background serviceWorker.register stub', async function () {
+        for (var i = 0; i < 10; i++) {
+          var items = await chrome.storage.local.get('bgSwRegister');
+          if (items && items.bgSwRegister) {
+            assert(items.bgSwRegister.indexOf('ok') === 0,
+                   items.bgSwRegister);
+            return items.bgSwRegister;
+          }
+          await new Promise(function (r) { setTimeout(r, 500); });
+        }
+        throw new Error('bgSwRegister missing');
+      });
+      await check('module background started', async function () {
+        for (var i = 0; i < 16; i++) {
+          var reply = await new Promise(function (resolve) {
+            chrome.runtime.sendNativeMessage(
+              'com.wonteddiscovery.argon.bridge',
+              { kind: 'diag.moduleStatus' },
+              function (r) {
+                void chrome.runtime.lastError;
+                resolve(r || {});
+              });
+          });
+          if (reply.report) {
+            assert(reply.report.indexOf('ok') === 0, reply.report);
+            return reply.report;
+          }
+          await new Promise(function (r) { setTimeout(r, 500); });
+        }
+        throw new Error('module fixture background did not report');
       });
       document.getElementById('summary').textContent =
         'DONE ' + passed + '/' + total + ' PASS';

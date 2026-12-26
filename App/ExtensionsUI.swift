@@ -499,7 +499,9 @@ struct ExtensionDiagnosticsView: View {
             lines.append("  相容層: \(record.compatPermissions.joined(separator: ","))"
                          + " compatVersion=\(ExtensionPackage.compatStamp(for: record).map(String.init) ?? "無戳記")"
                          + "/\(ExtensionCompat.compatVersion)")
+            lines.append("  background 型態: \(ExtensionPackage.backgroundDescription(for: record))")
             lines.append("  background 狀態: \(manager.backgroundStates[record.id] ?? "尚未載入")")
+            lines.append("  compat 心跳: \(manager.compatHeartbeats[record.id] ?? "無（compat 未在任何 context 執行或 bridge 未通）")")
             lines.append("  panel=\(record.panelPath ?? "無") "
                          + "popup=\(record.popupPath ?? "無") "
                          + "options=\(record.optionsPath ?? "無")")
@@ -522,7 +524,7 @@ struct ExtensionDiagnosticsView: View {
                 lines.append("  已授權權限: \(context.currentPermissions.map { $0.rawValue }.sorted().joined(separator: ","))")
                 lines.append("  網站存取: \(context.currentPermissionMatchPatterns.map { $0.string }.sorted().joined(separator: ","))")
                 for error in context.errors {
-                    lines.append("  context 錯誤: \(error.localizedDescription)")
+                    lines.append("  context 錯誤: \(ExtensionManager.describe(error))")
                 }
             }
         }

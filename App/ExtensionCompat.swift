@@ -10,7 +10,7 @@ enum ExtensionCompat {
     /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
     /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
     /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
-    static let compatVersion = 6
+    static let compatVersion = 7
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -73,6 +73,16 @@ enum ExtensionCompat {
               });
             }
           } catch (e) {}
+          try {
+            var rt = (typeof chrome !== 'undefined' && chrome.runtime)
+              || (typeof browser !== 'undefined' && browser.runtime);
+            if (rt && rt.sendNativeMessage) {
+              rt.sendNativeMessage('com.wonteddiscovery.argon.bridge',
+                { kind: 'diag.swStub',
+                  script: String(script || '').slice(0, 160) },
+                function () { void rt.lastError; });
+            }
+          } catch (e) {}
           var scope = options && options.scope
             ? String(options.scope) : location.href;
           return Promise.resolve(fakeRegistration(scope));
@@ -124,7 +134,79 @@ enum ExtensionCompat {
     })();
     """
 
-    static let polyfillJS = #"""
+    /// background boot shim：非 module MV3 background 改走 background
+    /// scripts（document 環境）後，SW 專屬 API 缺席會讓 background
+    /// 啟動即死。boot 在 compat 與 background 本體之前執行：
+    /// importScripts 同步載入 shim、install/activate lifecycle
+    /// 事件合成、skipWaiting/clients 形狀。module 型也先 import 它
+    /// （document 不存在時只設目錄變數，不動 SW 原生行為）。
+    static func backgroundBootJS(directory: String) -> String {
+        let dir = directory.replacingOccurrences(of: "'", with: "")
+        return """
+        (function () {
+          try { globalThis.__argonBackgroundDir = '\(dir)'; } catch (e) {}
+          if (typeof document === 'undefined') return;
+          if (typeof globalThis.importScripts !== 'function') {
+            globalThis.importScripts = function () {
+              for (var i = 0; i < arguments.length; i++) {
+                var raw = String(arguments[i]);
+                var url = /^https?:\/\//.test(raw) ? raw
+                  : location.origin + '/'
+                    + (raw.charAt(0) === '/' ? raw.slice(1)
+                       : (globalThis.__argonBackgroundDir
+                          ? globalThis.__argonBackgroundDir + '/' : '')
+                         + raw);
+                var xhr = new XMLHttpRequest();
+                xhr.open('GET', url, false);
+                xhr.send(null);
+                if (xhr.status < 200 || xhr.status >= 300) {
+                  throw new Error('importScripts failed: ' + raw
+                    + ' status=' + xhr.status);
+                }
+                (0, eval)(xhr.responseText + '\\n//# sourceURL=' + url);
+              }
+            };
+          }
+          var lifecycle = { install: 1, activate: 1, fetch: 1, push: 1,
+                            notificationclick: 1, sync: 1,
+                            periodicsync: 1 };
+          var origAdd = globalThis.addEventListener.bind(globalThis);
+          globalThis.addEventListener = function (type, fn, options) {
+            if (lifecycle[type] && typeof fn === 'function') {
+              if (type === 'install' || type === 'activate') {
+                setTimeout(function () {
+                  try {
+                    fn({ type: type,
+                         waitUntil: function (p) {
+                           Promise.resolve(p).catch(function () {});
+                         } });
+                  } catch (e) {
+                    try { console.error('argon lifecycle ' + type, e); }
+                    catch (_) {}
+                  }
+                }, 0);
+              }
+              return;
+            }
+            return origAdd(type, fn, options);
+          };
+          if (typeof globalThis.skipWaiting !== 'function') {
+            globalThis.skipWaiting = function () {
+              return Promise.resolve();
+            };
+          }
+          if (!globalThis.clients) {
+            globalThis.clients = {
+              claim: function () { return Promise.resolve(); },
+              matchAll: function () { return Promise.resolve([]); },
+              openWindow: function () { return Promise.resolve(null); }
+            };
+          }
+        })();
+        """
+    }
+
+    static let polyfillJS = serviceWorkerStubJS + "\n" + #"""
     // Argon compatibility layer (injected into a local copy of the
     // extension package at import time; the original is untouched).
     (function () {
@@ -168,6 +250,39 @@ enum ExtensionCompat {
           } catch (e) { reject(e); }
         });
       }
+
+      // 心跳與錯誤回報：診斷要能分辨 compat 有沒有在 background
+      // context 執行、background 死在哪個錯誤（2.0.11 實機診斷
+      // 只有「背景內容載入失敗，因為發生錯誤」，無法定位）。
+      try {
+        bridge('diag.heartbeat', {
+          ctx: (typeof location !== 'undefined' ? location.pathname : '?'),
+          hasDocument: typeof document !== 'undefined',
+          serviceWorker: typeof navigator !== 'undefined'
+            ? typeof navigator.serviceWorker : 'no-navigator',
+          compatVersion: 7
+        }).catch(function () {});
+        var reportError = function (kind, message) {
+          bridge('diag.contextError', {
+            ctx: (typeof location !== 'undefined'
+              ? location.pathname : '?'),
+            kind: kind,
+            message: String(message || '').slice(0, 300)
+          }).catch(function () {});
+        };
+        if (typeof addEventListener === 'function') {
+          addEventListener('error', function (e) {
+            reportError('error', (e && e.message)
+              + (e && e.filename
+                 ? ' @ ' + e.filename + ':' + e.lineno : ''));
+          });
+          addEventListener('unhandledrejection', function (e) {
+            var r = e && e.reason;
+            reportError('unhandledrejection',
+              (r && r.message) ? r.message : String(r));
+          });
+        }
+      } catch (e) {}
 
       // Chrome APIs accept an optional callback and also return a Promise.
       function dual(promise, callback) {

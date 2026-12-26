@@ -23,6 +23,34 @@ extension ExtensionManager {
             log("serviceWorker.register stub 被呼叫（\(extensionID)）：\(script.prefix(120))")
             return ["ok": true]
 
+        case "diag.heartbeat":
+            let ctx = (message["ctx"] as? String) ?? "?"
+            let hasDocument = (message["hasDocument"] as? Bool) ?? false
+            let sw = (message["serviceWorker"] as? String) ?? "?"
+            let version = (message["compatVersion"] as? Int) ?? -1
+            let text = "ctx=\(ctx) document=\(hasDocument) "
+                + "serviceWorker=\(sw) compatVersion=\(version)"
+            compatHeartbeats[extensionID] = text
+            log("compat 心跳（\(extensionID)）：\(text)")
+            return ["ok": true]
+
+        case "diag.contextError":
+            let ctx = (message["ctx"] as? String) ?? "?"
+            let kind = (message["kind"] as? String) ?? "error"
+            let text = (message["message"] as? String) ?? ""
+            log("context \(kind)（\(extensionID) ctx=\(ctx)）："
+                + "\(text.prefix(300))")
+            return ["ok": true]
+
+        case "diag.moduleFixture":
+            moduleFixtureReport = (message["report"] as? String) ?? "ok"
+            log("module fixture background 自報："
+                + "\(moduleFixtureReport ?? "")")
+            return ["ok": true]
+
+        case "diag.moduleStatus":
+            return ["report": moduleFixtureReport ?? ""]
+
         case "diag.swStubFailed":
             log("serviceWorker stub 安裝失敗（\(extensionID)）："
                 + "navigator 不可寫，此 context 呼叫 register 仍會拋錯")

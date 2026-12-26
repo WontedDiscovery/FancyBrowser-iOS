@@ -27,6 +27,24 @@ final class ExtensionManager: NSObject, ObservableObject {
     @Published var panelStates: [String: PanelLoadState] = [:]
     /// background 狀態（extension ID -> 狀態文字），診斷用
     @Published var backgroundStates: [String: String] = [:]
+    /// compat 心跳（extension ID -> 最近一次心跳描述），診斷用：
+    /// 分辨 compat 有沒有在 background context 執行
+    @Published var compatHeartbeats: [String: String] = [:]
+    /// module fixture background 自報結果（模擬器自檢用）
+    var moduleFixtureReport: String?
+
+    /// NSError 完整描述（domain/code/underlying），診斷不要只有
+    /// 「發生錯誤」這種無法定位的文字
+    static func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        var text = "\(ns.localizedDescription) "
+            + "[\(ns.domain) \(ns.code)]"
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            text += " underlying=[\(underlying.domain) "
+                + "\(underlying.code)] \(underlying.localizedDescription)"
+        }
+        return text
+    }
 
     enum PanelLoadState: Equatable {
         case loading
@@ -257,16 +275,16 @@ final class ExtensionManager: NSObject, ObservableObject {
                     NSLog("[ext] background ready %@", extID)
                 } catch {
                     self.backgroundStates[extID] =
-                        "載入未完成：\(error.localizedDescription)"
-                    self.log("「\(name)」background 載入未完成：\(error.localizedDescription)")
+                        "載入未完成：\(Self.describe(error))"
+                    self.log("「\(name)」background 載入未完成：\(Self.describe(error))")
                 }
                 for error in context.errors {
-                    self.log("「\(name)」context 錯誤（background 後）：\(error.localizedDescription)")
+                    self.log("「\(name)」context 錯誤（background 後）：\(Self.describe(error))")
                 }
             }
         }
         for error in context.errors {
-            log("「\(record.name)」context 錯誤：\(error.localizedDescription)")
+            log("「\(record.name)」context 錯誤：\(Self.describe(error))")
         }
     }
 
@@ -384,7 +402,12 @@ final class ExtensionManager: NSObject, ObservableObject {
             return
         }
         panelExtensionID = extensionID
-        panelStates[extensionID] = .loading
+        if let existing = panelWebViews[extensionID], !existing.isLoading,
+           existing.url != nil {
+            panelStates[extensionID] = .finished
+        } else {
+            panelStates[extensionID] = .loading
+        }
         pushEvent(extensionID: extensionID, event: "sidePanel.onOpened",
                   args: [["windowId": 1, "path": record.panelPath ?? ""]])
         log("開啟「\(record.name)」panel")
@@ -400,17 +423,20 @@ final class ExtensionManager: NSObject, ObservableObject {
                     log("「\(record.name)」background 已就緒（panel）")
                 } catch {
                     backgroundStates[extensionID] =
-                        "喚醒未完成：\(error.localizedDescription)"
+                        "喚醒未完成：\(Self.describe(error))"
                     log("「\(record.name)」background 喚醒未完成："
-                        + error.localizedDescription)
+                        + Self.describe(error))
                 }
             }
             guard panelExtensionID == extensionID,
                   let current = self.record(for: extensionID) else { return }
             _ = panelWebView(for: current)
-            // 抽屜可能已先渲染「尚未就緒」，強制刷新狀態
-            if panelStates[extensionID] == .loading {
-                panelStates[extensionID] = .loading
+            // 抽屜可能已先渲染「尚未就緒」，強制刷新狀態；
+            // webview 已載入完成時不要停在「載入中」
+            if let webView = panelWebViews[extensionID],
+               !webView.isLoading, webView.url != nil,
+               panelStates[extensionID] == .loading {
+                panelStates[extensionID] = .finished
             }
             objectWillChange.send()
         }
@@ -489,6 +515,12 @@ final class ExtensionManager: NSObject, ObservableObject {
           });
         } catch (e) {}
       }
+      window.__argonMsgCounts = {};
+      window.addEventListener('message', function (e) {
+        var origin = e.origin || '(no-origin)';
+        window.__argonMsgCounts[origin] =
+          (window.__argonMsgCounts[origin] || 0) + 1;
+      });
       window.addEventListener('error', function (e) {
         report('js-error', e.message
           + (e.filename ? ' @ ' + e.filename + ':' + e.lineno : ''));
@@ -616,7 +648,11 @@ extension ExtensionManager: WKNavigationDelegate, WKScriptMessageHandler {
             for (var i = 0; i < list.length && i < 4; i++) {
               try {
                 var u = new URL(list[i].src);
-                frames.push(u.protocol + '//' + u.host + u.pathname);
+                var cs = getComputedStyle(list[i]);
+                frames.push(u.protocol + '//' + u.host + u.pathname
+                  + ' opacity=' + cs.opacity
+                  + ' visibility=' + cs.visibility
+                  + ' display=' + cs.display);
               } catch (e) { frames.push('(src 無法解析)'); }
             }
           } catch (e) {}
@@ -628,7 +664,8 @@ extension ExtensionManager: WKNavigationDelegate, WKScriptMessageHandler {
             rootChildren: root ? root.childElementCount : -1,
             bodyChildren: document.body
               ? document.body.childElementCount : -1,
-            iframes: frames
+            iframes: frames,
+            messages: window.__argonMsgCounts || {}
           });
         })()
         """
@@ -660,15 +697,25 @@ extension ExtensionManager: WKNavigationDelegate, WKScriptMessageHandler {
                     let iframes = dict["iframes"] as? [Any] ?? []
                     let emptyShell = (rootChildren == 0)
                         || (bodyChildren <= 1 && iframes.isEmpty)
-                    if delay >= 9.0, emptyShell, iframes.isEmpty,
+                    let messages = dict["messages"] as? [String: Any] ?? [:]
+                    let messageCount = messages.values
+                        .compactMap { $0 as? Int }.reduce(0, +)
+                    let silentIframe = !iframes.isEmpty
+                        && messageCount == 0
+                    if delay >= 9.0, (emptyShell && iframes.isEmpty)
+                        || silentIframe,
                        self.panelStates[id] == .finished {
                         let bg = self.backgroundStates[id] ?? "未知"
                         self.panelStates[id] = .failed(
-                            "面板已載入但內容未出現（background：\(bg)）。"
+                            "面板已載入但內容未出現（background：\(bg)；"
+                            + "iframe=\(iframes.count) "
+                            + "postMessage=\(messageCount)）。"
                             + "請重新載入；仍失敗請複製診斷文字回報。")
                         self.log("panel render 逾時：rootChildren="
                                  + "\(rootChildren) bodyChildren=\(bodyChildren)"
-                                 + " iframes=0 background=\(bg)")
+                                 + " iframes=\(iframes.count)"
+                                 + " postMessage=\(messageCount)"
+                                 + " background=\(bg)")
                     }
                 }
             }
