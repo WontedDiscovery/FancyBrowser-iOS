@@ -382,7 +382,8 @@ enum ExtensionFixture {
       row.className = 'row ' + (ok ? 'pass' : 'fail');
       row.textContent = (ok ? 'PASS ' : 'FAIL ') + name
         + (detail ? ' — ' + detail : '');
-      results.appendChild(row);
+      if (ok) results.appendChild(row);
+      else results.insertBefore(row, results.firstChild);
       document.getElementById('summary').textContent =
         'RUNNING ' + passed + '/' + total + ' PASS';
       window.scrollTo(0, document.body.scrollHeight);
@@ -593,21 +594,25 @@ enum ExtensionFixture {
           if (items && items.bgWebNav) {
             assert(items.bgWebNav === 'ok', items.bgWebNav);
             var wn = chrome.webNavigation;
+            var dWN = Object.getOwnPropertyDescriptor(chrome,
+              'webNavigation');
+            var dG = Object.getOwnPropertyDescriptor(globalThis,
+              'chrome');
             assert(wn && wn.onCreatedNavigationTarget
               && typeof wn.onCreatedNavigationTarget.addListener
                    === 'function',
-              'panel webNavigation missing extChrome='
-                + Object.isExtensible(chrome)
+              'panel webNavigation missing wn=' + typeof wn
+                + ' compat=' + !!chrome.__argonCompat
+                + ' extC=' + Object.isExtensible(chrome)
                 + ' extWN=' + (wn && Object.isExtensible(wn))
-                + ' extWNProto=' + (wn && Object.isExtensible(
+                + ' extWNP=' + (wn && Object.isExtensible(
                     Object.getPrototypeOf(wn)))
-                + ' extRuntime=' + Object.isExtensible(chrome.runtime)
-                + ' descChromeWN=' + JSON.stringify(
-                    Object.getOwnPropertyDescriptor(chrome,
-                      'webNavigation') || null)
-                + ' descGlobalChrome=' + JSON.stringify(
-                    Object.getOwnPropertyDescriptor(globalThis,
-                      'chrome') || null));
+                + ' extR=' + Object.isExtensible(chrome.runtime)
+                + ' dWN=' + (dWN ? ('w' + !!dWN.writable
+                    + 'c' + !!dWN.configurable
+                    + 'get' + !!dWN.get) : 'null')
+                + ' dG=' + (dG ? ('w' + !!dG.writable
+                    + 'c' + !!dG.configurable) : 'null'));
             return 'bg+panel ok';
           }
           await new Promise(function (r) { setTimeout(r, 500); });
@@ -651,6 +656,7 @@ enum ExtensionFixture {
       });
       document.getElementById('summary').textContent =
         'DONE ' + passed + '/' + total + ' PASS';
+      window.scrollTo(0, 0);
     }
     run();
         })();

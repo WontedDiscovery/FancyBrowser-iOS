@@ -10,7 +10,7 @@ enum ExtensionCompat {
     /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
     /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
     /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
-    static let compatVersion = 12
+    static let compatVersion = 13
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -253,6 +253,15 @@ enum ExtensionCompat {
                 return overrides[prop];
               }
               var value = Reflect.get(t, prop, t);
+              // own property 若 non-configurable，Proxy invariant
+              // 要求回傳原值：bind/wrap 都會拋 TypeError 中斷
+              // polyfill（panel 與 background descriptor 可能不同）
+              var ownDesc = Object.getOwnPropertyDescriptor(t, prop);
+              if (ownDesc && !ownDesc.configurable
+                  && (('value' in ownDesc && !ownDesc.writable)
+                      || ('get' in ownDesc && !ownDesc.set))) {
+                return value;
+              }
               if (typeof value === 'function') {
                 if (!bound[prop]) bound[prop] = value.bind(t);
                 return bound[prop];
@@ -408,7 +417,7 @@ enum ExtensionCompat {
           hasDocument: typeof document !== 'undefined',
           serviceWorker: typeof navigator !== 'undefined'
             ? typeof navigator.serviceWorker : 'no-navigator',
-          compatVersion: 12
+          compatVersion: 13
         }).catch(function () {});
         var reportError = function (kind, message) {
           bridge('diag.contextError', {
