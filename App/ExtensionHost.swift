@@ -239,6 +239,10 @@ final class ExtensionManager: NSObject, ObservableObject {
             forKey: Self.loadMarkerKey(record.id))
         // 既有分頁由 delegate openWindowsFor/windowAdapter 初始填入，
         // 不要再手動 didOpenTab/didActivateTab 重複通知。
+        if !webExtension.hasBackgroundContent {
+            backgroundStates[record.id] = "無 background content"
+            log("「\(record.name)」hasBackgroundContent=false")
+        }
         if webExtension.hasBackgroundContent {
             // background 載入不擋 load 完成（模擬器實測可能久候）；
             // 獨立 Task await，不取消 ObjC async 橋接，結果寫診斷。

@@ -392,11 +392,15 @@ enum ExtensionPackage {
             if let sw = background["service_worker"] as? String {
                 let wrapperName = "__argon_sw.js"
                 let isModule = (background["type"] as? String) == "module"
+                // 相對路徑：WebKit service worker 對絕對路徑
+                // importScripts('/...') 可能解析失敗並在 background
+                // 本體執行前就拋錯（fixture bgReadyAt 缺失證據）。
+                let swPath = sw.hasPrefix("/") ? String(sw.dropFirst()) : sw
                 let wrapper: String
                 if isModule {
-                    wrapper = "import '/\(compatFile)';\nimport '/\(sw)';\n"
+                    wrapper = "import './\(compatFile)';\nimport './\(swPath)';\n"
                 } else {
-                    wrapper = "importScripts('/\(compatFile)');\nimportScripts('/\(sw)');\n"
+                    wrapper = "importScripts('\(compatFile)');\nimportScripts('\(swPath)');\n"
                 }
                 try Data(wrapper.utf8).write(
                     to: patchedRoot.appendingPathComponent(wrapperName), options: .atomic)
