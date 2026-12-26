@@ -10,7 +10,7 @@ enum ExtensionCompat {
     /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
     /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
     /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
-    static let compatVersion = 15
+    static let compatVersion = 16
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -436,7 +436,7 @@ enum ExtensionCompat {
           hasDocument: typeof document !== 'undefined',
           serviceWorker: typeof navigator !== 'undefined'
             ? typeof navigator.serviceWorker : 'no-navigator',
-          compatVersion: 15
+          compatVersion: 16
         }).catch(function () {});
         var reportError = function (kind, message) {
           bridge('diag.contextError', {
@@ -1164,7 +1164,11 @@ enum ExtensionCompat {
       // 形狀錯誤或無害預設值，絕不假裝功能成功。
       function ensureEvent(ns, name, eventName) {
         if (!ns) return;
-        if (!ns[name] || typeof ns[name].addListener !== 'function') {
+        // 只補完全缺席的事件。原生事件物件存在就絕不取代：
+        // Proxy override 一旦蓋掉 runtime.onMessage/onConnect，
+        // background listener 會註冊進我們的 registry 而收不到
+        // 原生訊息（fixture sendMessage/connect 因此失敗）。
+        if (!ns[name]) {
           setProp(ns, name, makeEvent(eventName || name));
         }
       }
