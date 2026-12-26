@@ -10,7 +10,7 @@ enum ExtensionCompat {
     /// Argon 升級後若此版本不同，載入前自動重 patch（2.0.10 實機
     /// 證據：2.0.9 安裝的 Muse background 仍用舊 polyfill、缺
     /// serviceWorker stub 而拋錯，panel 宿主注入的 stub 救不到它）。
-    static let compatVersion = 3
+    static let compatVersion = 4
     static let bridgeAppID = "com.wonteddiscovery.argon.bridge"
 
     /// navigator.serviceWorker stub：WebKit 的 extension page 與
@@ -129,6 +129,16 @@ enum ExtensionCompat {
     // extension package at import time; the original is untouched).
     (function () {
       'use strict';
+      // WebKit background service worker 可能只有 browser、沒有
+      // chrome alias（extension page 有）：先補 alias，否則 polyfill
+      // 直接 return、擴充功能 background 用 chrome.* 立刻拋錯死亡
+      // （fixture bgReadyAt 缺失、runtime.connect 斷開的根因）。
+      try {
+        if (typeof chrome === 'undefined'
+            && typeof browser !== 'undefined' && browser.runtime) {
+          globalThis.chrome = browser;
+        }
+      } catch (e) {}
       if (typeof chrome === 'undefined' || !chrome.runtime) return;
       if (chrome.__argonCompat) return;
       try { Object.defineProperty(chrome, '__argonCompat', { value: true }); } catch (e) {}
