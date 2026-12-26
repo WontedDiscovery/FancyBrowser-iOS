@@ -361,8 +361,8 @@ enum ExtensionFixture {
     <body>
     <h1>Argon 測試 Panel</h1>
     <p>自動執行擴充功能宿主自檢，結果逐項顯示。</p>
-    <div id="results"></div>
     <div id="summary">RUNNING…</div>
+    <div id="results"></div>
     <script src="panel.js"></script>
     </body></html>
     """
